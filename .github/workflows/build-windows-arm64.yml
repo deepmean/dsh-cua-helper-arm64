@@ -1,0 +1,58 @@
+name: Build Windows ARM64 CUA helper
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout this build repository
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned DSH source
+        uses: actions/checkout@v4
+        with:
+          repository: deepseek-ai/deepseek-harness
+          ref: 841f76d3c51966375ebed9b25512ebce4ac02079
+          path: upstream
+          persist-credentials: false
+
+      - name: Install .NET SDK on the cloud runner
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore locked dependencies
+        run: dotnet restore upstream/packages/experimental/cua-windows/native/cua-windows.slnx --locked-mode
+
+      - name: Run protocol tests
+        run: dotnet run --project upstream/packages/experimental/cua-windows/native/tests/Protocol.Tests.csproj --configuration Release --no-restore
+
+      - name: Publish self-contained ARM64 helper
+        run: dotnet publish upstream/packages/experimental/cua-windows/native/entry/CuaWindows.csproj --configuration Release --runtime win-arm64 --self-contained true -p:RestoreLockedMode=true --output dist/cua-helper-win-arm64
+
+      - name: Verify payload
+        shell: pwsh
+        run: |
+          $exe = 'dist/cua-helper-win-arm64/dsh-cua-windows.exe'
+          if (-not (Test-Path $exe -PathType Leaf)) { throw "Missing helper: $exe" }
+          Get-ChildItem dist/cua-helper-win-arm64 -File | Select-Object Name, Length
+          Get-FileHash $exe -Algorithm SHA256
+          $bytes = (Get-ChildItem dist/cua-helper-win-arm64 -Recurse -File | Measure-Object Length -Sum).Sum
+          "Payload bytes: $bytes" >> $env:GITHUB_STEP_SUMMARY
+          'Source: deepseek-ai/deepseek-harness@841f76d3c51966375ebed9b25512ebce4ac02079' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload helper artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cua-helper-win-arm64
+          path: dist/cua-helper-win-arm64
+          if-no-files-found: error
+          retention-days: 7
