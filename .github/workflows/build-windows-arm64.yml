@@ -32,6 +32,18 @@ jobs:
       - name: Restore locked dependencies
         run: dotnet restore upstream/packages/experimental/cua-windows/native/cua-windows.slnx --locked-mode
 
+      - name: Patch elevated-user named-pipe client check
+        shell: pwsh
+        run: |
+          $file = 'upstream/packages/experimental/cua-windows/native/entry/SharedRuntime.cs'
+          $text = Get-Content $file -Raw
+          $old = 'PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly'
+          $count = ([regex]::Matches($text, [regex]::Escape($old))).Count
+          if ($count -ne 2) { throw "Expected exactly two client pipe options, found $count" }
+          $text = $text.Replace($old, 'PipeOptions.Asynchronous')
+          Set-Content -Path $file -Value $text -NoNewline
+          if ($text -match 'new\(pipeName, PipeDirection\.InOut, NamedPipeServerStream') { throw 'Server pipe declaration unexpectedly changed' }
+
       - name: Run protocol tests
         run: dotnet run --project upstream/packages/experimental/cua-windows/native/tests/Protocol.Tests.csproj --configuration Release --no-restore
 

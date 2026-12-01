@@ -27,3 +27,10 @@ so it survives DSH upgrades.
 The helper executable and runtime files are produced by the upstream
 self-contained publish. The local machine only downloads the resulting helper
 artifact; it does not need the .NET SDK.
+
+## ARM64 elevation fix
+
+The workflow removes `PipeOptions.CurrentUserOnly` only from the helper's two
+client-side named-pipe connections. The server keeps its current-user ACL. This
+avoids the .NET Windows check comparing an elevated token's `Owner` group with
+the actual user SID, while retaining the server-side user boundary.
