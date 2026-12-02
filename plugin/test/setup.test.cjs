@@ -76,3 +76,26 @@ test('verifyManifest rejects a digest mismatch', async () => {
   await assert.rejects(() => verifyManifest(root, { files: { 'nested/helper.txt': '00'.repeat(32) } }), /SHA-256 mismatch/)
   assert.equal(await readFile(join(root, 'nested', 'helper.txt'), 'utf8'), 'actual')
 })
+
+test('installHelper preserves the existing helper when the new archive is invalid', async () => {
+  const { HELPER_RELATIVE_PATH, installHelper } = await load()
+  const home = await mkdtemp(join(tmpdir(), 'cua-helper-install-'))
+  const current = join(home, HELPER_RELATIVE_PATH)
+  await mkdir(current, { recursive: true })
+  await writeFile(join(current, 'dsh-cua-windows.exe'), 'old-helper')
+  await assert.rejects(() => installHelper({
+    zipBytes: Buffer.from('archive'), home,
+    extractArchive: async (_zip, destination) => {
+      await mkdir(destination, { recursive: true })
+      await writeFile(join(destination, 'dsh-cua-windows.exe'), 'bad-helper')
+      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify({ executable: 'dsh-cua-windows.exe', files: { 'dsh-cua-windows.exe': '00'.repeat(32) } }))
+    },
+  }), /SHA-256 mismatch/)
+  assert.equal(await readFile(join(current, 'dsh-cua-windows.exe'), 'utf8'), 'old-helper')
+})
+
+test('verifyArchiveDigest rejects an unpinned release archive', async () => {
+  const { verifyArchiveDigest } = await load()
+  assert.equal(verifyArchiveDigest(Buffer.from('payload'), '239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5'), true)
+  assert.throws(() => verifyArchiveDigest(Buffer.from('payload'), '00'.repeat(32)), /release archive SHA-256 mismatch/)
+})

@@ -2,5 +2,3 @@
     - id: cua-helper-setup
       name: '@deepmean/dsh-cua-helper-setup'
       disabled: !!js process.platform !== 'win32' || process.arch !== 'arm64'
-      inject:
-        - configEditor

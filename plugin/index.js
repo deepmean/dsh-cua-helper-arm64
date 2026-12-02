@@ -2,14 +2,14 @@ import { execFile as execFileCallback } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFile = promisify(execFileCallback)
 
 export const RUNTIME_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer'
-export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/latest/download/cua-helper-win-arm64-framework.zip'
+export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-v0.2.3-alpha.3/cua-helper-win-arm64-framework.zip'
+export const RELEASE_SHA256 = '1d2faca546a492499230e85b05054a2831568bb319119c1a9d77a1ca6ad804ad'
 export const RUNTIME_NAME = 'Microsoft.WindowsDesktop.App'
 // Keep the framework-dependent helper beside an existing self-contained helper
 // so setup can update without terminating a running provider-owned process.
@@ -44,6 +44,12 @@ export async function verifyManifest(root, manifest) {
   }
   const executable = join(root, manifest.executable ?? 'dsh-cua-windows.exe')
   return executable
+}
+
+export function verifyArchiveDigest(bytes, expected = RELEASE_SHA256) {
+  const actual = createHash('sha256').update(bytes).digest('hex')
+  if (actual !== expected.toLowerCase()) throw new Error(`CUA helper release archive SHA-256 mismatch: ${actual}`)
+  return true
 }
 
 export async function installHelper({ zipBytes, home, extractArchive = extractZip }) {
@@ -109,7 +115,9 @@ export async function setup({ ctx, platform = process.platform, arch = process.a
   const entry = await waitForWindowsProvider(() => editor.entries())
   const response = await fetchImpl(RELEASE_ZIP_URL)
   if (!response.ok) throw new Error(`Could not download CUA helper (${response.status}) from ${RELEASE_ZIP_URL}`)
-  const executable = await installHelper({ zipBytes: Buffer.from(await response.arrayBuffer()), home })
+  const zipBytes = Buffer.from(await response.arrayBuffer())
+  verifyArchiveDigest(zipBytes)
+  const executable = await installHelper({ zipBytes, home })
   await configureWindowsProvider(editor, entry, executable)
   return { skipped: false, runtime: runtime.version, helperPath: executable }
 }
