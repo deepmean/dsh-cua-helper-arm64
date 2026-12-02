@@ -9,7 +9,7 @@ const execFile = promisify(execFileCallback)
 
 export const RUNTIME_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer'
 export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-v0.2.3-alpha.3/cua-helper-win-arm64-framework.zip'
-export const RELEASE_SHA256 = '1d2faca546a492499230e85b05054a2831568bb319119c1a9d77a1ca6ad804ad'
+export const RELEASE_SHA256 = 'b19d66bb77fb7a3cfb95890b8f80f108bb0abae7431db88b68621f85bf189273'
 export const RUNTIME_NAME = 'Microsoft.WindowsDesktop.App'
 // Keep the framework-dependent helper beside an existing self-contained helper
 // so setup can update without terminating a running provider-owned process.
@@ -54,6 +54,7 @@ export function verifyArchiveDigest(bytes, expected = RELEASE_SHA256) {
 
 export async function installHelper({ zipBytes, home, extractArchive = extractZip }) {
   const parent = join(home, HELPER_RELATIVE_PATH)
+  await mkdir(dirname(parent), { recursive: true })
   const stage = await mkdtemp(join(dirname(parent), '.stage-'))
   const zipPath = join(stage, 'helper.zip')
   const payload = join(stage, 'payload')
@@ -62,11 +63,18 @@ export async function installHelper({ zipBytes, home, extractArchive = extractZi
     await extractArchive(zipPath, payload)
     const manifest = JSON.parse(await readFile(join(payload, 'cua-helper.json'), 'utf8'))
     const executable = await verifyManifest(payload, manifest)
-    await mkdir(dirname(parent), { recursive: true })
     const previous = `${parent}.previous`
     await rm(previous, { recursive: true, force: true })
-    await rename(parent, previous).catch(error => { if (error.code !== 'ENOENT') throw error })
-    await rename(payload, parent)
+    let movedPrevious = false
+    await rename(parent, previous).then(() => { movedPrevious = true }).catch(error => { if (error.code !== 'ENOENT') throw error })
+    try {
+      await rename(payload, parent)
+    } catch (error) {
+      if (movedPrevious) await rename(previous, parent).catch(restoreError => {
+        throw new AggregateError([error, restoreError], 'Helper install failed and the previous helper could not be restored')
+      })
+      throw error
+    }
     await rm(previous, { recursive: true, force: true })
     return join(parent, manifest.executable ?? 'dsh-cua-windows.exe')
   } catch (error) {

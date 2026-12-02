@@ -106,8 +106,30 @@ test('installHelper preserves the existing helper when the new archive is invali
   assert.equal(await readFile(join(current, 'dsh-cua-windows.exe'), 'utf8'), 'old-helper')
 })
 
+test('installHelper creates a missing helper parent directory', async () => {
+  const { HELPER_RELATIVE_PATH, installHelper } = await load()
+  const home = await mkdtemp(join(tmpdir(), 'cua-helper-cold-install-'))
+  const payload = Buffer.from('new-helper')
+  const digest = require('node:crypto').createHash('sha256').update(payload).digest('hex')
+  const executable = await installHelper({
+    zipBytes: Buffer.from('archive'), home,
+    extractArchive: async (_zip, destination) => {
+      await mkdir(destination, { recursive: true })
+      await writeFile(join(destination, 'dsh-cua-windows.exe'), payload)
+      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify({ executable: 'dsh-cua-windows.exe', files: { 'dsh-cua-windows.exe': digest } }))
+    },
+  })
+  assert.equal(executable, join(home, HELPER_RELATIVE_PATH, 'dsh-cua-windows.exe'))
+  assert.equal(await readFile(executable, 'utf8'), 'new-helper')
+})
+
 test('verifyArchiveDigest rejects an unpinned release archive', async () => {
   const { verifyArchiveDigest } = await load()
   assert.equal(verifyArchiveDigest(Buffer.from('payload'), '239f59ed55e737c77147cf55ad0c1b030b6d7ee748a7426952f9b852d5a935e5'), true)
   assert.throws(() => verifyArchiveDigest(Buffer.from('payload'), '00'.repeat(32)), /release archive SHA-256 mismatch/)
+})
+
+test('release digest matches the published framework helper archive', async () => {
+  const { RELEASE_SHA256 } = await load()
+  assert.equal(RELEASE_SHA256, 'b19d66bb77fb7a3cfb95890b8f80f108bb0abae7431db88b68621f85bf189273')
 })
