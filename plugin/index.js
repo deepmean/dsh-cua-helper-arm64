@@ -105,18 +105,7 @@ export async function setup({ ctx, platform = process.platform, arch = process.a
 }
 
 export async function apply(ctx) {
-  let started = false
-  const run = async () => {
-    if (started) return
-    started = true
-    try {
-      await setup({ ctx })
-    } catch (error) {
-      ctx.logger?.error?.(error instanceof Error ? error : new Error(String(error)))
-    }
-  }
-  // Defer until the current bundle composition has returned; configEditor.editRow
-  // itself starts a second composition and cannot run nested inside apply().
-  const timer = setTimeout(() => { void run() }, 0)
-  ctx.effect?.(() => () => clearTimeout(timer))
+  // Installation prepares the bundle; configuration is explicitly retried by
+  // the plugin action after the profile composition exposes cua-windows.
+  ctx.logger?.info?.('CUA helper setup installed; run setup after cua-windows is active')
 }

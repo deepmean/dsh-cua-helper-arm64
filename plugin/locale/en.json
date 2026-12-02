@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Windows ARM64 Computer Use setup",
-    "description": "Downloads the lightweight framework-dependent helper, checks the .NET Desktop Runtime, and configures Windows Computer Use automatically.",
+    "description": "Prepares the lightweight framework-dependent helper and provides one-click setup after Windows Computer Use is active.",
     "detail": "docs/DETAIL.md"
   }
 }
