@@ -108,5 +108,8 @@ export async function apply(ctx) {
       ctx.logger?.error?.(error instanceof Error ? error : new Error(String(error)))
     }
   }
-  ctx.on?.('app-boot/config-reload', run)
+  // Defer until the current bundle composition has returned; configEditor.editRow
+  // itself starts a second composition and cannot run nested inside apply().
+  const timer = setTimeout(() => { void run() }, 0)
+  ctx.effect?.(() => () => clearTimeout(timer))
 }
