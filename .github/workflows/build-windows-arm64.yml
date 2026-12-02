@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -47,24 +47,48 @@ jobs:
       - name: Run protocol tests
         run: dotnet run --project upstream/packages/experimental/cua-windows/native/tests/Protocol.Tests.csproj --configuration Release --no-restore
 
-      - name: Publish self-contained ARM64 helper
-        run: dotnet publish upstream/packages/experimental/cua-windows/native/entry/CuaWindows.csproj --configuration Release --runtime win-arm64 --self-contained true -p:RestoreLockedMode=true --output dist/cua-helper-win-arm64
+      - name: Publish framework-dependent ARM64 helper
+        run: dotnet publish upstream/packages/experimental/cua-windows/native/entry/CuaWindows.csproj --configuration Release --runtime win-arm64 --self-contained false -p:RestoreLockedMode=true --output dist/cua-helper-win-arm64-framework
 
       - name: Verify payload
         shell: pwsh
         run: |
-          $exe = 'dist/cua-helper-win-arm64/dsh-cua-windows.exe'
+          $directory = 'dist/cua-helper-win-arm64-framework'
+          $exe = Join-Path $directory 'dsh-cua-windows.exe'
           if (-not (Test-Path $exe -PathType Leaf)) { throw "Missing helper: $exe" }
-          Get-ChildItem dist/cua-helper-win-arm64 -File | Select-Object Name, Length
+          Get-ChildItem $directory -Recurse -File | Select-Object FullName, Length
           Get-FileHash $exe -Algorithm SHA256
-          $bytes = (Get-ChildItem dist/cua-helper-win-arm64 -Recurse -File | Measure-Object Length -Sum).Sum
+          $files = [ordered]@{}
+          Get-ChildItem $directory -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($directory, $_.FullName) -replace '\\', '/'
+            $files[$relative] = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          $version = '0.2.3-alpha.3'
+          $metadata = [ordered]@{
+            schemaVersion = 1
+            platform = 'windows'
+            architecture = 'arm64'
+            runtime = 'Microsoft.WindowsDesktop.App 10.*'
+            version = $version
+            source = 'deepseek-ai/deepseek-harness@841f76d3c51966375ebed9b25512ebce4ac02079'
+            executable = 'dsh-cua-windows.exe'
+            sha256 = $files['dsh-cua-windows.exe']
+            files = $files
+          }
+          $metadata | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $directory 'cua-helper.json') -Encoding utf8NoBOM
+          Compress-Archive -Path "$directory\*" -DestinationPath 'dist/cua-helper-win-arm64-framework.zip' -CompressionLevel Optimal
+          $bytes = (Get-ChildItem $directory -Recurse -File | Measure-Object Length -Sum).Sum
           "Payload bytes: $bytes" >> $env:GITHUB_STEP_SUMMARY
           'Source: deepseek-ai/deepseek-harness@841f76d3c51966375ebed9b25512ebce4ac02079' >> $env:GITHUB_STEP_SUMMARY
 
-      - name: Upload helper artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cua-helper-win-arm64
-          path: dist/cua-helper-win-arm64
-          if-no-files-found: error
-          retention-days: 7
+      - name: Publish public helper release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'cua-helper-v0.2.3-alpha.3'
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "CUA helper v0.2.3-alpha.3" --notes "Framework-dependent Windows ARM64 helper. Requires Microsoft.WindowsDesktop.App 10.x ARM64." --latest
+          }
+          gh release upload $tag 'dist/cua-helper-win-arm64-framework.zip' --repo $env:GITHUB_REPOSITORY --clobber

@@ -1,32 +1,39 @@
 # Windows ARM64 Computer Use helper cloud build
 
-This repository builds the Windows ARM64 Computer Use helper on GitHub-hosted
-Windows runners. It does not install the .NET SDK on the local computer.
+This public repository builds the lightweight framework-dependent Windows ARM64
+Computer Use helper on GitHub-hosted Windows runners. It does not install the
+.NET SDK on the local computer or package the .NET Runtime.
 
 ## Build
 
-After creating this repository on GitHub and pushing these files, open
-**Actions → Build Windows ARM64 CUA helper → Run workflow**. The workflow
+Open **Actions → Build Windows ARM64 CUA helper → Run workflow**. The workflow
 checks out the upstream DSH source at a pinned commit, runs the helper protocol
-tests, cross-publishes `win-arm64`, and uploads `cua-helper-win-arm64` as an
-Actions artifact.
+tests, publishes `win-arm64` with `--self-contained false`, and updates the
+public release `cua-helper-v0.2.3-alpha.3`.
 
 ## Install the artifact
 
-Download and extract the artifact to a stable local folder, for example:
+The lightweight release is available without GitHub credentials:
+
+<https://github.com/deepmean/dsh-cua-helper-arm64/releases/latest/download/cua-helper-win-arm64-framework.zip>
+
+The helper requires the Microsoft Windows Desktop Runtime 10.x ARM64. A DSH
+setup bundle can detect that prerequisite, download this public release, verify
+the manifest, and configure the provider automatically.
+
+Manual extraction, when needed, uses a stable local folder:
 
 ```text
 %USERPROFILE%\.dsh\cua-helper\win-arm64\
 ```
 
-Set the `helperPath` property on the profile's `include:cua-windows` entry to
-the absolute path of `dsh-cua-windows.exe`, then reload the `cua-windows`
-plugin. The helper path should remain outside the DSH installation directory
-so it survives DSH upgrades.
+The helper path is `%USERPROFILE%\\.dsh\\cua-helper\\win-arm64\\dsh-cua-windows.exe`.
+The setup bundle writes this path through the DSH configuration editor; users
+do not need to edit `cordis.patch.yml`.
 
-The helper executable and runtime files are produced by the upstream
-self-contained publish. The local machine only downloads the resulting helper
-artifact; it does not need the .NET SDK.
+The helper is framework-dependent. Install the official Microsoft ARM64 Desktop
+Runtime before setup; the bundle shows the download page and stops when it is
+missing.
 
 ## ARM64 elevation fix
 
