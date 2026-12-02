@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Windows ARM64 自动电脑操作配置",
+    "description": "检测 .NET Desktop Runtime，下载轻量 ARM64 辅助程序，并自动配置 Windows 自动电脑操作。",
+    "detail": "docs/DETAIL.md"
+  }
+}

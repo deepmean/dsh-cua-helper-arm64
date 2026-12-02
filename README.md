@@ -35,6 +35,14 @@ The helper is framework-dependent. Install the official Microsoft ARM64 Desktop
 Runtime before setup; the bundle shows the download page and stops when it is
 missing.
 
+## One-click DSH bundle
+
+Add `plugin/` through DSH **Plugins → Add plugin**. On Windows ARM64 the bundle
+checks `Microsoft.WindowsDesktop.App 10.*`, downloads the public Release,
+verifies the manifest, installs the helper below `%USERPROFILE%\\.dsh`, and
+updates `cua-windows.helperPath` through the DSH configuration editor. It makes
+no GitHub credential request and does not package the .NET Runtime.
+
 ## ARM64 elevation fix
 
 The workflow removes `PipeOptions.CurrentUserOnly` only from the helper's two

@@ -1,0 +1,47 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { mkdtemp, mkdir, readFile, writeFile } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+
+const load = () => import('../index.js')
+
+test('detectRuntime accepts Windows Desktop Runtime 10', async () => {
+  const { detectRuntime } = await load()
+  const result = await detectRuntime(async () => 'Microsoft.WindowsDesktop.App 10.0.15 [C:\\Program Files\\dotnet]')
+  assert.deepEqual(result, { installed: true, version: '10.0.15' })
+})
+
+test('detectRuntime rejects plain runtime and older desktop runtime', async () => {
+  const { detectRuntime } = await load()
+  const result = await detectRuntime(async () => [
+    'Microsoft.NETCore.App 10.0.15 [C:\\Program Files\\dotnet]',
+    'Microsoft.WindowsDesktop.App 9.0.12 [C:\\Program Files\\dotnet]',
+  ].join('\n'))
+  assert.deepEqual(result, { installed: false })
+})
+
+test('isSupportedHost gates Windows ARM64', async () => {
+  const { isSupportedHost } = await load()
+  assert.equal(isSupportedHost('win32', 'arm64'), true)
+  assert.equal(isSupportedHost('win32', 'x64'), false)
+  assert.equal(isSupportedHost('darwin', 'arm64'), false)
+})
+
+test('configureWindowsProvider preserves existing config', async () => {
+  const { configureWindowsProvider } = await load()
+  const calls = []
+  const entry = { options: { id: 'cua-windows', config: { agentPreset: 'ptc', timeoutMs: 123 } } }
+  const editor = { editRow: async (currentEntry, change) => calls.push([currentEntry, change(currentEntry.options.config)]) }
+  await configureWindowsProvider(editor, entry, 'C:\\Users\\ubs\\.dsh\\cua-helper\\win-arm64\\dsh-cua-windows.exe')
+  assert.deepEqual(calls[0][1], { agentPreset: 'ptc', timeoutMs: 123, helperPath: 'C:\\Users\\ubs\\.dsh\\cua-helper\\win-arm64\\dsh-cua-windows.exe' })
+})
+
+test('verifyManifest rejects a digest mismatch', async () => {
+  const { verifyManifest } = await load()
+  const root = await mkdtemp(join(tmpdir(), 'cua-helper-test-'))
+  await mkdir(join(root, 'nested'))
+  await writeFile(join(root, 'nested', 'helper.txt'), 'actual')
+  await assert.rejects(() => verifyManifest(root, { files: { 'nested/helper.txt': '00'.repeat(32) } }), /SHA-256 mismatch/)
+  assert.equal(await readFile(join(root, 'nested', 'helper.txt'), 'utf8'), 'actual')
+})

@@ -1,0 +1,100 @@
+import { execFile as execFileCallback } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
+
+const execFile = promisify(execFileCallback)
+
+export const RUNTIME_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer'
+export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/latest/download/cua-helper-win-arm64-framework.zip'
+export const RUNTIME_NAME = 'Microsoft.WindowsDesktop.App'
+export const HELPER_RELATIVE_PATH = join('cua-helper', 'win-arm64')
+
+export const inject = ['configEditor']
+
+export function isSupportedHost(platform = process.platform, arch = process.arch) {
+  return platform === 'win32' && arch === 'arm64'
+}
+
+export async function detectRuntime(exec = defaultExec) {
+  const output = await exec('dotnet', ['--list-runtimes'])
+  const versions = [...String(output).matchAll(/Microsoft\.WindowsDesktop\.App\s+(10\.\d+(?:\.\d+)?)/g)].map(match => match[1])
+  return versions.length === 0 ? { installed: false } : { installed: true, version: versions.sort(compareVersions).at(-1) }
+}
+
+function compareVersions(left, right) {
+  return left.split('.').map(Number).map((value, index) => value - Number(right.split('.')[index] ?? 0)).find(value => value !== 0) ?? 0
+}
+
+async function defaultExec(command, args) {
+  const result = await execFile(command, args, { windowsHide: true })
+  return result.stdout
+}
+
+export async function verifyManifest(root, manifest) {
+  for (const [relative, expected] of Object.entries(manifest.files ?? {})) {
+    const bytes = await readFile(join(root, relative))
+    const actual = createHash('sha256').update(bytes).digest('hex')
+    if (actual !== expected.toLowerCase()) throw new Error(`SHA-256 mismatch for ${relative}`)
+  }
+  const executable = join(root, manifest.executable ?? 'dsh-cua-windows.exe')
+  return executable
+}
+
+export async function installHelper({ zipBytes, home, extractArchive = extractZip }) {
+  const parent = join(home, HELPER_RELATIVE_PATH)
+  const stage = await mkdtemp(join(dirname(parent), '.stage-'))
+  const zipPath = join(stage, 'helper.zip')
+  const payload = join(stage, 'payload')
+  try {
+    await writeFile(zipPath, zipBytes)
+    await extractArchive(zipPath, payload)
+    const manifest = JSON.parse(await readFile(join(payload, 'cua-helper.json'), 'utf8'))
+    const executable = await verifyManifest(payload, manifest)
+    await mkdir(dirname(parent), { recursive: true })
+    const previous = `${parent}.previous`
+    await rm(previous, { recursive: true, force: true })
+    await rename(parent, previous).catch(error => { if (error.code !== 'ENOENT') throw error })
+    await rename(payload, parent)
+    await rm(previous, { recursive: true, force: true })
+    return join(parent, manifest.executable ?? 'dsh-cua-windows.exe')
+  } catch (error) {
+    await rm(stage, { recursive: true, force: true })
+    throw error
+  }
+}
+
+async function extractZip(zipPath, destination) {
+  const quote = value => `'${value.replaceAll("'", "''")}'`
+  await execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    `New-Item -ItemType Directory -Force -Path ${quote(destination)} | Out-Null; Expand-Archive -LiteralPath ${quote(zipPath)} -DestinationPath ${quote(destination)} -Force`],
+  { windowsHide: true })
+}
+
+export async function configureWindowsProvider(editor, entry, helperPath) {
+  if (!editor || !entry) throw new Error('The cua-windows configuration entry is unavailable')
+  const edit = editor.editRow ?? editor.edit
+  if (typeof edit !== 'function') throw new Error('The DSH configuration editor is unavailable')
+  await edit.call(editor, entry, current => ({ ...current, helperPath }))
+}
+
+export async function setup({ ctx, platform = process.platform, arch = process.arch, fetchImpl = fetch, home = process.env.DSH_HOME || join(homedir(), '.dsh') } = {}) {
+  if (!isSupportedHost(platform, arch)) return { skipped: true, reason: 'Windows ARM64 is required' }
+  let runtime
+  try { runtime = await detectRuntime() } catch { runtime = { installed: false } }
+  if (!runtime.installed) throw new Error(`Install .NET 10 Windows Desktop Runtime (ARM64): ${RUNTIME_URL}`)
+  const response = await fetchImpl(RELEASE_ZIP_URL)
+  if (!response.ok) throw new Error(`Could not download CUA helper (${response.status}) from ${RELEASE_ZIP_URL}`)
+  const executable = await installHelper({ zipBytes: Buffer.from(await response.arrayBuffer()), home })
+  const editor = ctx?.get?.('configEditor') ?? ctx?.configEditor
+  const entry = editor?.entries?.().find(candidate => candidate.options.id === 'cua-windows')
+  await configureWindowsProvider(editor, entry, executable)
+  return { skipped: false, runtime: runtime.version, helperPath: executable }
+}
+
+export async function apply(ctx) {
+  await setup({ ctx })
+}

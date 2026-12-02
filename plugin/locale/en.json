@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Windows ARM64 Computer Use setup",
+    "description": "Downloads the lightweight framework-dependent helper, checks the .NET Desktop Runtime, and configures Windows Computer Use automatically.",
+    "detail": "docs/DETAIL.md"
+  }
+}
