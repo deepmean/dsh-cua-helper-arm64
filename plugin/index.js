@@ -42,7 +42,7 @@ async function defaultExec(command, args) {
   return result.stdout
 }
 
-export async function verifyManifest(root, manifest) {
+export async function verifyManifest(root, manifest, { allowRuntimeLog = false } = {}) {
   if (manifest?.schemaVersion !== 1 || manifest.platform !== 'windows' || manifest.architecture !== 'arm64') {
     throw new Error('CUA helper manifest platform/architecture is invalid')
   }
@@ -57,7 +57,8 @@ export async function verifyManifest(root, manifest) {
     throw new Error('CUA helper manifest executable digest is invalid')
   }
   const expectedFiles = Object.keys(manifest.files).sort()
-  const actualFiles = (await listFiles(root)).filter(file => file !== 'cua-helper.json').sort()
+  const actualFiles = (await listFiles(root)).filter(file => file !== 'cua-helper.json'
+    && !(allowRuntimeLog && file === 'dsh-cua-windows.log')).sort()
   if (JSON.stringify(actualFiles) !== JSON.stringify(expectedFiles)) {
     throw new Error('CUA helper manifest payload file list mismatch')
   }
@@ -130,6 +131,14 @@ export async function installHelper({ zipBytes, home, extractArchive = extractZi
     await extractArchive(zipPath, payload)
     const manifest = JSON.parse(await readFile(join(payload, 'cua-helper.json'), 'utf8'))
     const executable = await verifyManifest(payload, manifest)
+    try {
+      await verifyManifest(parent, manifest, { allowRuntimeLog: true })
+      await ensureOwnership(parent)
+      await rm(stage, { recursive: true, force: true })
+      return join(parent, manifest.executable ?? 'dsh-cua-windows.exe')
+    } catch (error) {
+      if (error?.code && error.code !== 'ENOENT') throw error
+    }
     await ensureOwnership(payload)
     const previous = `${parent}.previous-${randomUUID()}`
     let movedPrevious = false

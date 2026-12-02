@@ -170,6 +170,35 @@ test('installHelper creates a missing helper parent directory', async () => {
   assert.equal(await readFile(executable, 'utf8'), 'new-helper')
 })
 
+test('installHelper reuses a verified installed helper with its runtime log', async () => {
+  const { HELPER_RELATIVE_PATH, installHelper } = await load()
+  const home = await mkdtemp(join(tmpdir(), 'cua-helper-reuse-'))
+  const current = join(home, HELPER_RELATIVE_PATH)
+  const executableBytes = Buffer.from('same-helper')
+  const executableDigest = require('node:crypto').createHash('sha256').update(executableBytes).digest('hex')
+  const manifest = makeManifest(executableBytes, executableDigest)
+  await mkdir(current, { recursive: true })
+  await writeFile(join(current, 'dsh-cua-windows.exe'), executableBytes)
+  await writeFile(join(current, 'cua-helper.json'), JSON.stringify(manifest))
+  await writeFile(join(current, 'dsh-cua-windows.log'), 'runtime log')
+  let ownerTarget
+  let renameCalls = 0
+  const result = await installHelper({
+    zipBytes: Buffer.from('archive'), home,
+    ensureOwnership: async target => { ownerTarget = target },
+    renameImpl: async () => { renameCalls++; throw new Error('verified install should not be replaced') },
+    extractArchive: async (_zip, destination) => {
+      await mkdir(destination, { recursive: true })
+      await writeFile(join(destination, 'dsh-cua-windows.exe'), executableBytes)
+      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify(manifest))
+    },
+  })
+  assert.equal(result, join(current, 'dsh-cua-windows.exe'))
+  assert.equal(ownerTarget, current)
+  assert.equal(renameCalls, 0)
+  assert.equal(await readFile(join(current, 'dsh-cua-windows.log'), 'utf8'), 'runtime log')
+})
+
 test('installHelper restores the prior helper when the staged rename fails', async () => {
   const { HELPER_RELATIVE_PATH, installHelper } = await load()
   const home = await mkdtemp(join(tmpdir(), 'cua-helper-rollback-'))
