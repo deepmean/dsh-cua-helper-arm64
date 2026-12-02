@@ -37,11 +37,12 @@ missing.
 
 ## One-click DSH bundle
 
-Add `plugin/` through DSH **Plugins → Add plugin**. On Windows ARM64 the bundle
-checks `Microsoft.WindowsDesktop.App 10.*`, downloads the public Release,
-verifies the manifest, installs the helper below `%USERPROFILE%\\.dsh`, and
-updates `cua-windows.helperPath` through the DSH configuration editor. It makes
-no GitHub credential request and does not package the .NET Runtime.
+Add `plugin/` through DSH **Plugins → Add plugin**, then run `/cua-helper-setup`
+once. On Windows ARM64 the command checks `Microsoft.WindowsDesktop.App 10.*`,
+downloads the public Release, verifies the manifest, installs the helper below
+`%USERPROFILE%\\.dsh`, and updates `cua-windows.helperPath` through the DSH
+configuration editor. It makes no GitHub credential request and does not
+package the .NET Runtime.
 
 ## ARM64 elevation fix
 

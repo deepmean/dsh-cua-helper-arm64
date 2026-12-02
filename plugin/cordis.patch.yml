@@ -1,4 +1,13 @@
 - insert:
+    - id: commands
+      name: '@deepseek-ai/dsh-commands'
+      disabled: !!js process.platform !== 'win32' || process.arch !== 'arm64'
+    - id: config-editor
+      name: '@deepseek-ai/dsh-config-editor'
+      disabled: !!js process.platform !== 'win32' || process.arch !== 'arm64'
     - id: cua-helper-setup
       name: '@deepmean/dsh-cua-helper-setup'
       disabled: !!js process.platform !== 'win32' || process.arch !== 'arm64'
+      inject:
+        - commands
+        - configEditor

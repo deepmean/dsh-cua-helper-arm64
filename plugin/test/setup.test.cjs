@@ -56,16 +56,28 @@ test('waitForWindowsProvider retries until the loader entry appears', async () =
   assert.equal(reads, 3)
 })
 
-test('apply defers setup until serial agent-created event and runs once', async () => {
-  const { registerSetupOnAgentCreated } = await load()
-  let listener
+test('registerSetupCommand exposes one user-invoked setup command', async () => {
+  const { registerSetupCommand } = await load()
+  let definition
   let runs = 0
-  const ctx = { on: (name, callback) => { assert.equal(name, 'agent/created'); listener = callback }, logger: { warn() {} } }
-  registerSetupOnAgentCreated(ctx, async () => { runs++ })
+  const ctx = { commands: { register: value => { definition = value; return () => {} } } }
+  registerSetupCommand(ctx, async () => { runs++; return { helperPath: 'C:\\helper.exe' } })
+  assert.equal(definition.name, 'cua-helper-setup')
   assert.equal(runs, 0)
-  await listener({})
-  await listener({})
+  assert.deepEqual(await definition.handler({ signal: new AbortController().signal }), {
+    kind: 'success', text: 'CUA helper configured: C:\\helper.exe',
+  })
   assert.equal(runs, 1)
+})
+
+test('setup command reports missing Runtime download link', async () => {
+  const { registerSetupCommand, RUNTIME_URL } = await load()
+  let definition
+  const ctx = { commands: { register: value => { definition = value; return () => {} } } }
+  registerSetupCommand(ctx, async () => { throw new Error(`Install Runtime: ${RUNTIME_URL}`) })
+  assert.deepEqual(await definition.handler({ signal: new AbortController().signal }), {
+    kind: 'error', text: `Install Runtime: ${RUNTIME_URL}`,
+  })
 })
 
 test('verifyManifest rejects a digest mismatch', async () => {

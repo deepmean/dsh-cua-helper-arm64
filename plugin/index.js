@@ -122,6 +122,23 @@ export async function setup({ ctx, platform = process.platform, arch = process.a
   return { skipped: false, runtime: runtime.version, helperPath: executable }
 }
 
+export function registerSetupCommand(ctx, runSetup = () => setup({ ctx })) {
+  return ctx.commands.register({
+    name: 'cua-helper-setup',
+    description: 'Download and configure the lightweight Windows ARM64 Computer Use helper',
+    handler: async ({ signal }) => {
+      try {
+        signal.throwIfAborted()
+        const result = await runSetup()
+        if (result.skipped) return { kind: 'error', text: result.reason }
+        return { kind: 'success', text: `CUA helper configured: ${result.helperPath}` }
+      } catch (error) {
+        return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
+      }
+    },
+  })
+}
+
 export function registerSetupOnAgentCreated(ctx, runSetup) {
   let completed = false
   let pending
@@ -140,5 +157,6 @@ export function registerSetupOnAgentCreated(ctx, runSetup) {
 }
 
 export async function apply(ctx) {
-  registerSetupOnAgentCreated(ctx, () => setup({ ctx }))
+  const dispose = registerSetupCommand(ctx)
+  ctx.effect(() => dispose)
 }
