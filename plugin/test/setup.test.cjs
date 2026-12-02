@@ -37,6 +37,12 @@ test('configureWindowsProvider preserves existing config', async () => {
   assert.deepEqual(calls[0][1], { agentPreset: 'ptc', timeoutMs: 123, helperPath: 'C:\\Users\\ubs\\.dsh\\cua-helper\\win-arm64\\dsh-cua-windows.exe' })
 })
 
+test('setup entry matching accepts the composed include id', async () => {
+  const { findWindowsProviderEntry } = await load()
+  const entry = { options: { id: 'include:cua-windows' } }
+  assert.equal(findWindowsProviderEntry([entry]), entry)
+})
+
 test('verifyManifest rejects a digest mismatch', async () => {
   const { verifyManifest } = await load()
   const root = await mkdtemp(join(tmpdir(), 'cua-helper-test-'))

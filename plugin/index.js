@@ -83,6 +83,13 @@ export async function configureWindowsProvider(editor, entry, helperPath) {
   await edit.call(editor, entry, current => ({ ...current, helperPath }))
 }
 
+export function findWindowsProviderEntry(entries) {
+  return entries.find(candidate => {
+    const candidateId = candidate?.options?.id
+    return candidateId === 'cua-windows' || candidateId === 'include:cua-windows'
+  })
+}
+
 export async function setup({ ctx, platform = process.platform, arch = process.arch, fetchImpl = fetch, home = process.env.DSH_HOME || join(homedir(), '.dsh') } = {}) {
   if (!isSupportedHost(platform, arch)) return { skipped: true, reason: 'Windows ARM64 is required' }
   let runtime
@@ -92,7 +99,7 @@ export async function setup({ ctx, platform = process.platform, arch = process.a
   if (!response.ok) throw new Error(`Could not download CUA helper (${response.status}) from ${RELEASE_ZIP_URL}`)
   const executable = await installHelper({ zipBytes: Buffer.from(await response.arrayBuffer()), home })
   const editor = ctx?.get?.('configEditor') ?? ctx?.configEditor
-  const entry = editor?.entries?.().find(candidate => candidate.options.id === 'cua-windows')
+  const entry = findWindowsProviderEntry(editor?.entries?.() ?? [])
   await configureWindowsProvider(editor, entry, executable)
   return { skipped: false, runtime: runtime.version, helperPath: executable }
 }
