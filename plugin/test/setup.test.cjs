@@ -12,6 +12,14 @@ test('detectRuntime accepts Windows Desktop Runtime 10', async () => {
   assert.deepEqual(result, { installed: true, version: '10.0.15' })
 })
 
+test('repository root is directly installable as a DSH bundle', async () => {
+  const root = JSON.parse(await readFile(join(__dirname, '../../package.json'), 'utf8'))
+  assert.equal(root.name, '@deepmean/dsh-cua-helper-setup')
+  assert.equal(root.main, './plugin/index.js')
+  assert.equal(root.dsh.bundle.patch, './plugin/cordis.patch.yml')
+  assert.ok(root.files.includes('plugin'))
+})
+
 test('detectRuntime rejects plain runtime and older desktop runtime', async () => {
   const { detectRuntime } = await load()
   const result = await detectRuntime(async () => [

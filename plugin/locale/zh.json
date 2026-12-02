@@ -2,6 +2,6 @@
   "meta": {
     "title": "Windows ARM64 自动电脑操作配置",
     "description": "准备轻量 ARM64 辅助程序，并在 Windows 自动电脑操作启用后提供一键配置。",
-    "detail": "docs/DETAIL.md"
+    "detail": "plugin/docs/DETAIL.md"
   }
 }

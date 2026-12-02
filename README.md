@@ -13,21 +13,21 @@ public release `cua-helper-v0.2.3-alpha.3`.
 
 ## Install the artifact
 
-The lightweight release is available without GitHub credentials:
+The immutable lightweight release is available without GitHub credentials:
 
-<https://github.com/deepmean/dsh-cua-helper-arm64/releases/latest/download/cua-helper-win-arm64-framework.zip>
+<https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-build-46812970377-1/cua-helper-win-arm64-framework.zip>
 
 The helper requires the Microsoft Windows Desktop Runtime 10.x ARM64. A DSH
 setup bundle can detect that prerequisite, download this public release, verify
 the manifest, and configure the provider automatically.
 
-Manual extraction, when needed, uses a stable local folder:
+Manual extraction, when needed, uses a separate stable local folder:
 
 ```text
-%USERPROFILE%\.dsh\cua-helper\win-arm64\
+%USERPROFILE%\.dsh\cua-helper\win-arm64-framework\
 ```
 
-The helper path is `%USERPROFILE%\\.dsh\\cua-helper\\win-arm64\\dsh-cua-windows.exe`.
+The helper path is `%USERPROFILE%\\.dsh\\cua-helper\\win-arm64-framework\\dsh-cua-windows.exe`.
 The setup bundle writes this path through the DSH configuration editor; users
 do not need to edit `cordis.patch.yml`.
 
@@ -37,8 +37,8 @@ missing.
 
 ## One-click DSH bundle
 
-Add `plugin/` through DSH **Plugins → Add plugin**, then run `/cua-helper-setup`
-once. On Windows ARM64 the command checks `Microsoft.WindowsDesktop.App 10.*`,
+Add `github:deepmean/dsh-cua-helper-arm64` through DSH **Plugins → Add plugin**,
+then run `/cua-helper-setup` once. On Windows ARM64 the command checks `Microsoft.WindowsDesktop.App 10.*`,
 downloads the public Release, verifies the manifest, installs the helper below
 `%USERPROFILE%\\.dsh`, and updates `cua-windows.helperPath` through the DSH
 configuration editor. It makes no GitHub credential request and does not
