@@ -10,7 +10,7 @@
     "./locale/*.json": "./plugin/locale/*.json",
     "./plugin/*": "./plugin/*"
   },
-  "files": ["README.md", "package.json", "plugin"],
+  "files": ["README.md", "README.zh-CN.md", "package.json", "plugin"],
   "engines": { "dsh": "^0.2.3-alpha.3" },
   "icon": "./plugin/icon.svg",
   "dsh": { "bundle": { "patch": "./plugin/cordis.patch.yml" } }

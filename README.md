@@ -1,5 +1,7 @@
 # Windows ARM64 Computer Use helper cloud build
 
+简体中文文档：[README.zh-CN.md](README.zh-CN.md)
+
 This public repository builds the lightweight framework-dependent Windows ARM64
 Computer Use helper on GitHub-hosted Windows runners. It does not install the
 .NET SDK on the local computer or package the .NET Runtime.
@@ -33,8 +35,8 @@ The setup bundle writes this path through the DSH configuration editor; users
 do not need to edit `cordis.patch.yml`.
 
 The helper is framework-dependent. Install the official Microsoft ARM64 Desktop
-Runtime before setup; the bundle shows the download page and stops when it is
-missing.
+Runtime before setup. If it is missing, the Host log records the official download
+URL and setup leaves the existing provider configuration unchanged.
 
 ## One-click DSH bundle
 

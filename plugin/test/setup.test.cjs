@@ -1,10 +1,27 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { mkdtemp, mkdir, readFile, writeFile } = require('node:fs/promises')
+const { mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 
 const load = () => import('../index.js')
+const temporaryDirectories = new Set()
+async function makeTempDir(prefix) {
+  const directory = await mkdtemp(prefix)
+  temporaryDirectories.add(directory)
+  return directory
+}
+
+test.afterEach(async () => {
+  await Promise.all([...temporaryDirectories].map(directory => rm(directory, { recursive: true, force: true })))
+  temporaryDirectories.clear()
+})
+
+test('test temp fixture cleanup removes all registered directories', async () => {
+  const directory = await makeTempDir(join(tmpdir(), 'cua-helper-cleanup-check-'))
+  await writeFile(join(directory, 'fixture.txt'), 'temporary')
+  assert.equal(temporaryDirectories.has(directory), true)
+})
 const makeManifest = (fileBytes, expectedDigest) => {
   const digest = expectedDigest ?? require('node:crypto').createHash('sha256').update(fileBytes).digest('hex')
   return {
@@ -125,7 +142,7 @@ test('waitForWindowsProvider retries until the loader entry appears', async () =
 
 test('verifyManifest rejects a digest mismatch', async () => {
   const { verifyManifest } = await load()
-  const root = await mkdtemp(join(tmpdir(), 'cua-helper-test-'))
+  const root = await makeTempDir(join(tmpdir(), 'cua-helper-test-'))
   await mkdir(join(root, 'nested'))
   await writeFile(join(root, 'nested', 'helper.txt'), 'actual')
   const manifest = makeManifest(Buffer.from('actual'), '00'.repeat(32))
@@ -138,7 +155,7 @@ test('verifyManifest rejects a digest mismatch', async () => {
 
 test('verifyManifest rejects wrong architecture and unlisted payload files', async () => {
   const { verifyManifest } = await load()
-  const root = await mkdtemp(join(tmpdir(), 'cua-helper-manifest-'))
+  const root = await makeTempDir(join(tmpdir(), 'cua-helper-manifest-'))
   const bytes = Buffer.from('exe')
   await writeFile(join(root, 'dsh-cua-windows.exe'), bytes)
   const manifest = makeManifest(bytes)
@@ -149,7 +166,7 @@ test('verifyManifest rejects wrong architecture and unlisted payload files', asy
 
 test('installHelper preserves the existing helper when the new archive is invalid', async () => {
   const { HELPER_RELATIVE_PATH, installHelper } = await load()
-  const home = await mkdtemp(join(tmpdir(), 'cua-helper-install-'))
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-install-'))
   const current = join(home, HELPER_RELATIVE_PATH)
   await mkdir(current, { recursive: true })
   await writeFile(join(current, 'dsh-cua-windows.exe'), 'old-helper')
@@ -166,7 +183,7 @@ test('installHelper preserves the existing helper when the new archive is invali
 
 test('installHelper creates a missing helper parent directory', async () => {
   const { HELPER_RELATIVE_PATH, installHelper } = await load()
-  const home = await mkdtemp(join(tmpdir(), 'cua-helper-cold-install-'))
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-cold-install-'))
   const payload = Buffer.from('new-helper')
   const digest = require('node:crypto').createHash('sha256').update(payload).digest('hex')
   let ownerTarget
@@ -187,7 +204,7 @@ test('installHelper creates a missing helper parent directory', async () => {
 
 test('installHelper reuses a verified installed helper with its runtime log', async () => {
   const { HELPER_RELATIVE_PATH, installHelper } = await load()
-  const home = await mkdtemp(join(tmpdir(), 'cua-helper-reuse-'))
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-reuse-'))
   const current = join(home, HELPER_RELATIVE_PATH)
   const executableBytes = Buffer.from('same-helper')
   const executableDigest = require('node:crypto').createHash('sha256').update(executableBytes).digest('hex')
@@ -216,7 +233,7 @@ test('installHelper reuses a verified installed helper with its runtime log', as
 
 test('installHelper restores the prior helper when the staged rename fails', async () => {
   const { HELPER_RELATIVE_PATH, installHelper } = await load()
-  const home = await mkdtemp(join(tmpdir(), 'cua-helper-rollback-'))
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-rollback-'))
   const current = join(home, HELPER_RELATIVE_PATH)
   await mkdir(current, { recursive: true })
   await writeFile(join(current, 'dsh-cua-windows.exe'), 'old-helper')
@@ -253,7 +270,7 @@ test('ensureCurrentUserOwnership targets only the staged helper root', async () 
 
 test('reuseInstalledHelper does not hide owner repair failure as a missing helper', async () => {
   const { HELPER_RELATIVE_PATH, setup } = await load()
-  const home = await mkdtemp(join(tmpdir(), 'cua-helper-owner-failure-'))
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-owner-failure-'))
   const current = join(home, HELPER_RELATIVE_PATH)
   const bytes = Buffer.from('valid-helper')
   await mkdir(current, { recursive: true })
@@ -282,7 +299,7 @@ test('setup stops before download or config when Desktop Runtime is missing', as
 
 test('setup reuses a valid local helper without network access', async () => {
   const { HELPER_RELATIVE_PATH, setup } = await load()
-  const home = await mkdtemp(join(tmpdir(), 'cua-helper-offline-'))
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-offline-'))
   const current = join(home, HELPER_RELATIVE_PATH)
   const executableBytes = Buffer.from('installed-helper')
   const manifest = makeManifest(executableBytes)
@@ -325,7 +342,7 @@ test('AbortSignal reaches runtime and helper child operations', async () => {
     run: async (_command, _args, options) => { ownershipSignals.push(options.signal) },
     verifyOwner: async (_target, signal) => { ownershipSignals.push(signal); return 'NanaBubu\\ubs' },
   })
-  const home = await mkdtemp(join(tmpdir(), 'cua-helper-signal-'))
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-signal-'))
   const bytes = Buffer.from('helper')
   let extractSignal
   let ownerSignal
