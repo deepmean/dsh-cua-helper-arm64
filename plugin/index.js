@@ -11,7 +11,9 @@ const execFile = promisify(execFileCallback)
 export const RUNTIME_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer'
 export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/latest/download/cua-helper-win-arm64-framework.zip'
 export const RUNTIME_NAME = 'Microsoft.WindowsDesktop.App'
-export const HELPER_RELATIVE_PATH = join('cua-helper', 'win-arm64')
+// Keep the framework-dependent helper beside an existing self-contained helper
+// so setup can update without terminating a running provider-owned process.
+export const HELPER_RELATIVE_PATH = join('cua-helper', 'win-arm64-framework')
 
 export const inject = ['configEditor']
 
@@ -96,5 +98,15 @@ export async function setup({ ctx, platform = process.platform, arch = process.a
 }
 
 export async function apply(ctx) {
-  await setup({ ctx })
+  let started = false
+  const run = async () => {
+    if (started) return
+    started = true
+    try {
+      await setup({ ctx })
+    } catch (error) {
+      ctx.logger?.error?.(error instanceof Error ? error : new Error(String(error)))
+    }
+  }
+  ctx.on?.('app-boot/config-reload', run)
 }
