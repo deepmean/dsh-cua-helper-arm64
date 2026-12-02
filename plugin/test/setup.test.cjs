@@ -43,6 +43,31 @@ test('setup entry matching accepts the composed include id', async () => {
   assert.equal(findWindowsProviderEntry([entry]), entry)
 })
 
+test('waitForWindowsProvider retries until the loader entry appears', async () => {
+  const { waitForWindowsProvider } = await load()
+  const entry = { options: { id: 'include:cua-windows' } }
+  let reads = 0
+  const result = await waitForWindowsProvider(() => ++reads < 3 ? [] : [entry], {
+    attempts: 4,
+    delayMs: 0,
+    delay: async () => {},
+  })
+  assert.equal(result, entry)
+  assert.equal(reads, 3)
+})
+
+test('apply defers setup until serial agent-created event and runs once', async () => {
+  const { registerSetupOnAgentCreated } = await load()
+  let listener
+  let runs = 0
+  const ctx = { on: (name, callback) => { assert.equal(name, 'agent/created'); listener = callback }, logger: { warn() {} } }
+  registerSetupOnAgentCreated(ctx, async () => { runs++ })
+  assert.equal(runs, 0)
+  await listener({})
+  await listener({})
+  assert.equal(runs, 1)
+})
+
 test('verifyManifest rejects a digest mismatch', async () => {
   const { verifyManifest } = await load()
   const root = await mkdtemp(join(tmpdir(), 'cua-helper-test-'))

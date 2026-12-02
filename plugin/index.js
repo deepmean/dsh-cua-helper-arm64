@@ -90,33 +90,47 @@ export function findWindowsProviderEntry(entries) {
   })
 }
 
+export async function waitForWindowsProvider(readEntries, { attempts = 12, delayMs = 1000, delay = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const entry = findWindowsProviderEntry(readEntries())
+    if (entry) return entry
+    if (attempt + 1 < attempts) await delay(delayMs)
+  }
+  throw new Error('The cua-windows configuration entry did not appear after profile composition')
+}
+
 export async function setup({ ctx, platform = process.platform, arch = process.arch, fetchImpl = fetch, home = process.env.DSH_HOME || join(homedir(), '.dsh') } = {}) {
   if (!isSupportedHost(platform, arch)) return { skipped: true, reason: 'Windows ARM64 is required' }
   let runtime
   try { runtime = await detectRuntime() } catch { runtime = { installed: false } }
   if (!runtime.installed) throw new Error(`Install .NET 10 Windows Desktop Runtime (ARM64): ${RUNTIME_URL}`)
+  const editor = ctx?.get?.('configEditor') ?? ctx?.configEditor
+  if (!editor?.entries) throw new Error('DSH configEditor is unavailable; helper was not downloaded')
+  const entry = await waitForWindowsProvider(() => editor.entries())
   const response = await fetchImpl(RELEASE_ZIP_URL)
   if (!response.ok) throw new Error(`Could not download CUA helper (${response.status}) from ${RELEASE_ZIP_URL}`)
   const executable = await installHelper({ zipBytes: Buffer.from(await response.arrayBuffer()), home })
-  const editor = ctx?.get?.('configEditor') ?? ctx?.configEditor
-  const entry = findWindowsProviderEntry(editor?.entries?.() ?? [])
   await configureWindowsProvider(editor, entry, executable)
   return { skipped: false, runtime: runtime.version, helperPath: executable }
 }
 
-export async function apply(ctx) {
-  let started = false
-  const run = async () => {
-    if (started) return
-    started = true
+export function registerSetupOnAgentCreated(ctx, runSetup) {
+  let completed = false
+  let pending
+  ctx.on('agent/created', async () => {
+    if (completed) return
+    if (!pending) pending = Promise.resolve().then(runSetup)
     try {
-      await setup({ ctx })
+      await pending
+      completed = true
     } catch (error) {
-      ctx.logger?.error?.(error instanceof Error ? error : new Error(String(error)))
+      ctx.logger?.warn?.('Windows CUA helper setup failed; it will retry on the next Agent start', error)
+    } finally {
+      pending = undefined
     }
-  }
-  // Defer until the current bundle composition has returned; configEditor.editRow
-  // itself starts a second composition and cannot run nested inside apply().
-  const timer = setTimeout(() => { void run() }, 0)
-  ctx.effect?.(() => () => clearTimeout(timer))
+  })
+}
+
+export async function apply(ctx) {
+  registerSetupOnAgentCreated(ctx, () => setup({ ctx }))
 }
