@@ -8,8 +8,8 @@ Computer Use helper on GitHub-hosted Windows runners. It does not install the
 
 Open **Actions → Build Windows ARM64 CUA helper → Run workflow**. The workflow
 checks out the upstream DSH source at a pinned commit, runs the helper protocol
-tests, publishes `win-arm64` with `--self-contained false`, and updates the
-public release `cua-helper-v0.2.3-alpha.3`.
+tests, publishes `win-arm64` with `--self-contained false`, and creates an
+immutable Release tag unique to that workflow run and attempt.
 
 ## Install the artifact
 
@@ -17,9 +17,10 @@ The immutable lightweight release is available without GitHub credentials:
 
 <https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-build-46812970377-1/cua-helper-win-arm64-framework.zip>
 
-The helper requires the Microsoft Windows Desktop Runtime 10.x ARM64. A DSH
-setup bundle can detect that prerequisite, download this public release, verify
-the manifest, and configure the provider automatically.
+The helper requires the Microsoft Windows Desktop Runtime 10.x ARM64. The DSH
+setup command detects that prerequisite, downloads the pinned immutable Release
+under a bounded timeout, verifies the archive and exact manifest file inventory,
+and configures the provider.
 
 Manual extraction, when needed, uses a separate stable local folder:
 

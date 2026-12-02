@@ -5,6 +5,20 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 
 const load = () => import('../index.js')
+const makeManifest = (fileBytes, expectedDigest) => {
+  const digest = expectedDigest ?? require('node:crypto').createHash('sha256').update(fileBytes).digest('hex')
+  return {
+    schemaVersion: 1,
+    platform: 'windows',
+    architecture: 'arm64',
+    runtime: 'Microsoft.WindowsDesktop.App 10.*',
+    version: '0.2.3-alpha.3',
+    source: 'deepseek-ai/deepseek-harness@pinned',
+    executable: 'dsh-cua-windows.exe',
+    sha256: digest,
+    files: { 'dsh-cua-windows.exe': digest },
+  }
+}
 
 test('detectRuntime accepts Windows Desktop Runtime 10', async () => {
   const { detectRuntime } = await load()
@@ -27,6 +41,12 @@ test('detectRuntime rejects plain runtime and older desktop runtime', async () =
     'Microsoft.WindowsDesktop.App 9.0.12 [C:\\Program Files\\dotnet]',
   ].join('\n'))
   assert.deepEqual(result, { installed: false })
+})
+
+test('detectRuntime distinguishes dotnet missing from runtime not installed', async () => {
+  const { detectRuntime, RUNTIME_URL } = await load()
+  await assert.rejects(() => detectRuntime(async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }) }), new RegExp(RUNTIME_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  await assert.rejects(() => detectRuntime(async () => { throw new Error('permission denied') }), /Could not query \.NET runtimes: permission denied/)
 })
 
 test('isSupportedHost gates Windows ARM64', async () => {
@@ -93,8 +113,23 @@ test('verifyManifest rejects a digest mismatch', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cua-helper-test-'))
   await mkdir(join(root, 'nested'))
   await writeFile(join(root, 'nested', 'helper.txt'), 'actual')
-  await assert.rejects(() => verifyManifest(root, { files: { 'nested/helper.txt': '00'.repeat(32) } }), /SHA-256 mismatch/)
+  const manifest = makeManifest(Buffer.from('actual'), '00'.repeat(32))
+  manifest.executable = 'nested/helper.txt'
+  manifest.files = { 'nested/helper.txt': '00'.repeat(32) }
+  manifest.sha256 = '00'.repeat(32)
+  await assert.rejects(() => verifyManifest(root, manifest), /SHA-256 mismatch/)
   assert.equal(await readFile(join(root, 'nested', 'helper.txt'), 'utf8'), 'actual')
+})
+
+test('verifyManifest rejects wrong architecture and unlisted payload files', async () => {
+  const { verifyManifest } = await load()
+  const root = await mkdtemp(join(tmpdir(), 'cua-helper-manifest-'))
+  const bytes = Buffer.from('exe')
+  await writeFile(join(root, 'dsh-cua-windows.exe'), bytes)
+  const manifest = makeManifest(bytes)
+  await assert.rejects(() => verifyManifest(root, { ...manifest, architecture: 'x64' }), /architecture/)
+  await writeFile(join(root, 'unlisted.dll'), 'unexpected')
+  await assert.rejects(() => verifyManifest(root, manifest), /payload file list mismatch/)
 })
 
 test('installHelper preserves the existing helper when the new archive is invalid', async () => {
@@ -108,7 +143,7 @@ test('installHelper preserves the existing helper when the new archive is invali
     extractArchive: async (_zip, destination) => {
       await mkdir(destination, { recursive: true })
       await writeFile(join(destination, 'dsh-cua-windows.exe'), 'bad-helper')
-      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify({ executable: 'dsh-cua-windows.exe', files: { 'dsh-cua-windows.exe': '00'.repeat(32) } }))
+      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify(makeManifest(Buffer.from('bad-helper'), '00'.repeat(32))))
     },
   }), /SHA-256 mismatch/)
   assert.equal(await readFile(join(current, 'dsh-cua-windows.exe'), 'utf8'), 'old-helper')
@@ -119,16 +154,75 @@ test('installHelper creates a missing helper parent directory', async () => {
   const home = await mkdtemp(join(tmpdir(), 'cua-helper-cold-install-'))
   const payload = Buffer.from('new-helper')
   const digest = require('node:crypto').createHash('sha256').update(payload).digest('hex')
+  let ownerTarget
   const executable = await installHelper({
     zipBytes: Buffer.from('archive'), home,
+    ensureOwnership: async target => { ownerTarget = target },
     extractArchive: async (_zip, destination) => {
       await mkdir(destination, { recursive: true })
       await writeFile(join(destination, 'dsh-cua-windows.exe'), payload)
-      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify({ executable: 'dsh-cua-windows.exe', files: { 'dsh-cua-windows.exe': digest } }))
+      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify(makeManifest(payload)))
     },
   })
+  assert.equal(ownerTarget.endsWith('\\payload'), true)
+  assert.equal(ownerTarget.startsWith(join(home, 'cua-helper')), true)
   assert.equal(executable, join(home, HELPER_RELATIVE_PATH, 'dsh-cua-windows.exe'))
   assert.equal(await readFile(executable, 'utf8'), 'new-helper')
+})
+
+test('installHelper restores the prior helper when the staged rename fails', async () => {
+  const { HELPER_RELATIVE_PATH, installHelper } = await load()
+  const home = await mkdtemp(join(tmpdir(), 'cua-helper-rollback-'))
+  const current = join(home, HELPER_RELATIVE_PATH)
+  await mkdir(current, { recursive: true })
+  await writeFile(join(current, 'dsh-cua-windows.exe'), 'old-helper')
+  const newBytes = Buffer.from('new-helper')
+  let renames = 0
+  const renameImpl = async (from, to) => {
+    renames++
+    if (renames === 2) throw Object.assign(new Error('simulated swap failure'), { code: 'EIO' })
+    return require('node:fs/promises').rename(from, to)
+  }
+  await assert.rejects(() => installHelper({
+    zipBytes: Buffer.from('archive'), home, renameImpl, ensureOwnership: async () => {},
+    extractArchive: async (_zip, destination) => {
+      await mkdir(destination, { recursive: true })
+      await writeFile(join(destination, 'dsh-cua-windows.exe'), newBytes)
+      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify(makeManifest(newBytes)))
+    },
+  }), /simulated swap failure/)
+  assert.equal(await readFile(join(current, 'dsh-cua-windows.exe'), 'utf8'), 'old-helper')
+})
+
+test('ensureCurrentUserOwnership targets only the staged helper root', async () => {
+  const { ensureCurrentUserOwnership } = await load()
+  const calls = []
+  let verifiedPath
+  await ensureCurrentUserOwnership('C:\\Users\\ubs\\.dsh\\cua-helper\\.stage-x\\payload', {
+    getCurrentUser: async () => 'NanaBubu\\ubs',
+    run: async (command, args) => calls.push([command, args]),
+    verifyOwner: async target => { verifiedPath = target; return 'NanaBubu\\ubs' },
+  })
+  assert.deepEqual(calls, [['icacls.exe', ['C:\\Users\\ubs\\.dsh\\cua-helper\\.stage-x\\payload', '/setowner', 'NanaBubu\\ubs', '/T', '/C']]])
+  assert.equal(verifiedPath, 'C:\\Users\\ubs\\.dsh\\cua-helper\\.stage-x\\payload')
+})
+
+test('setup stops before download or config when Desktop Runtime is missing', async () => {
+  const { setup, RUNTIME_URL } = await load()
+  let downloads = 0
+  await assert.rejects(() => setup({
+    platform: 'win32', arch: 'arm64', detectRuntimeFn: async () => ({ installed: false }),
+    fetchImpl: async () => { downloads++; throw new Error('must not download') },
+  }), new RegExp(RUNTIME_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  assert.equal(downloads, 0)
+})
+
+test('fetchRelease supplies a bounded abort signal', async () => {
+  const { fetchRelease } = await load()
+  let options
+  await fetchRelease(async (_url, supplied) => { options = supplied; return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) } }, 'https://example.invalid/helper.zip', 1234)
+  assert.equal(options.signal instanceof AbortSignal, true)
+  assert.equal(options.signal.aborted, false)
 })
 
 test('verifyArchiveDigest rejects an unpinned release archive', async () => {
