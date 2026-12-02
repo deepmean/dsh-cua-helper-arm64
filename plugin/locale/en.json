@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Windows ARM64 Computer Use setup",
-    "description": "Prepares the lightweight framework-dependent helper and provides one-click setup after Windows Computer Use is active.",
-    "detail": "plugin/docs/DETAIL.md"
+    "description": "Requires .NET Windows Desktop Runtime 10.x ARM64; automatically downloads and configures the lightweight Computer Use helper after adding the plugin. No command or manual configuration is required."
   }
 }

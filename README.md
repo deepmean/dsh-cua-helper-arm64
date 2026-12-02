@@ -17,8 +17,8 @@ The immutable lightweight release is available without GitHub credentials:
 
 <https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-build-46812970377-1/cua-helper-win-arm64-framework.zip>
 
-The helper requires the Microsoft Windows Desktop Runtime 10.x ARM64. The DSH
-setup command detects that prerequisite, downloads the pinned immutable Release
+The helper requires the Microsoft Windows Desktop Runtime 10.x ARM64. The plugin
+automatically detects that prerequisite, downloads the pinned immutable Release
 under a bounded timeout, verifies the archive and exact manifest file inventory,
 and configures the provider.
 
@@ -38,12 +38,19 @@ missing.
 
 ## One-click DSH bundle
 
-Add `github:deepmean/dsh-cua-helper-arm64` through DSH **Plugins → Add plugin**,
-then run `/cua-helper-setup` once. On Windows ARM64 the command checks `Microsoft.WindowsDesktop.App 10.*`,
-downloads the public Release, verifies the manifest, installs the helper below
-`%USERPROFILE%\\.dsh`, and updates `cua-windows.helperPath` through the DSH
-configuration editor. It makes no GitHub credential request and does not
-package the .NET Runtime.
+Prerequisite: install [Microsoft Windows Desktop Runtime 10.x ARM64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer).
+
+Add `github:deepmean/dsh-cua-helper-arm64` through DSH **Plugins → Add plugin**
+and leave it enabled. Everything else is automatic: the plugin loads the Windows
+Computer Use components, downloads and verifies the helper, fixes ownership only
+inside its helper folder, and sets `cua-windows.helperPath` through DSH's editor.
+No slash command, manual helper download, GitHub credential, or configuration edit
+is required. The .NET Runtime is not included or silently installed.
+
+Setup starts after installation or activation completes. After a Host startup,
+the first Agent creation or resume automatically completes any pending setup.
+Successful setup is shared across sessions; failed setup is reported in the Host
+log and retried on a later session start (with a 30-second cooldown).
 
 ## ARM64 elevation fix
 

@@ -13,7 +13,7 @@ const makeManifest = (fileBytes, expectedDigest) => {
     architecture: 'arm64',
     runtime: 'Microsoft.WindowsDesktop.App 10.*',
     version: '0.2.3-alpha.3',
-    source: 'deepseek-ai/deepseek-harness@pinned',
+    source: 'deepseek-ai/deepseek-harness@841f76d3c51966375ebed9b25512ebce4ac02079',
     executable: 'dsh-cua-windows.exe',
     sha256: digest,
     files: { 'dsh-cua-windows.exe': digest },
@@ -65,6 +65,45 @@ test('configureWindowsProvider preserves existing config', async () => {
   assert.deepEqual(calls[0][1], { agentPreset: 'ptc', timeoutMs: 123, helperPath: 'C:\\Users\\ubs\\.dsh\\cua-helper\\win-arm64\\dsh-cua-windows.exe' })
 })
 
+test('clean profile inserts CUA components only after helperPath is available', async () => {
+  const { ensureWindowsComponents } = await load()
+  const entries = []
+  const inserted = []
+  const editor = {
+    entries: () => entries,
+    insert: async row => {
+      if (row.id === 'cua-windows' && !row.config?.helperPath) throw new Error('helperPath required before cua-windows activation')
+      inserted.push(structuredClone(row))
+      entries.push({ options: structuredClone(row) })
+    },
+  }
+  await ensureWindowsComponents(editor, 'C:\\helper\\dsh-cua-windows.exe')
+  assert.deepEqual(inserted, [
+    { id: 'cua-provider-registry', name: '@deepseek-ai/dsh-computer-use', config: {} },
+    { id: 'cua-windows', name: '@deepseek-ai/dsh-cua-windows', config: { agentPreset: 'ptc', helperPath: 'C:\\helper\\dsh-cua-windows.exe' } },
+    { id: 'ui-cua', name: '@deepseek-ai/dsh-cua', config: {} },
+  ])
+})
+
+test('existing CUA rows are reused and only Windows config is updated', async () => {
+  const { ensureWindowsComponents } = await load()
+  const windows = { options: { id: 'cua-windows', config: { agentPreset: 'ptc', timeoutMs: 123 } } }
+  const entries = [
+    { options: { id: 'cua-provider-registry', config: {} } }, windows,
+    { options: { id: 'ui-cua', config: {} } },
+  ]
+  let inserted = 0
+  let next
+  const editor = {
+    entries: () => entries,
+    insert: async () => { inserted++ },
+    editRow: async (entry, change) => { next = change(entry.options.config) },
+  }
+  await ensureWindowsComponents(editor, 'C:\\helper\\dsh-cua-windows.exe')
+  assert.equal(inserted, 0)
+  assert.deepEqual(next, { agentPreset: 'ptc', timeoutMs: 123, helperPath: 'C:\\helper\\dsh-cua-windows.exe' })
+})
+
 test('setup entry matching accepts the composed include id', async () => {
   const { findWindowsProviderEntry } = await load()
   const entry = { options: { id: 'include:cua-windows' } }
@@ -82,30 +121,6 @@ test('waitForWindowsProvider retries until the loader entry appears', async () =
   })
   assert.equal(result, entry)
   assert.equal(reads, 3)
-})
-
-test('registerSetupCommand exposes one user-invoked setup command', async () => {
-  const { registerSetupCommand } = await load()
-  let definition
-  let runs = 0
-  const ctx = { commands: { register: value => { definition = value; return () => {} } } }
-  registerSetupCommand(ctx, async () => { runs++; return { helperPath: 'C:\\helper.exe' } })
-  assert.equal(definition.name, 'cua-helper-setup')
-  assert.equal(runs, 0)
-  assert.deepEqual(await definition.handler({ signal: new AbortController().signal }), {
-    kind: 'success', text: 'CUA helper configured: C:\\helper.exe',
-  })
-  assert.equal(runs, 1)
-})
-
-test('setup command reports missing Runtime download link', async () => {
-  const { registerSetupCommand, RUNTIME_URL } = await load()
-  let definition
-  const ctx = { commands: { register: value => { definition = value; return () => {} } } }
-  registerSetupCommand(ctx, async () => { throw new Error(`Install Runtime: ${RUNTIME_URL}`) })
-  assert.deepEqual(await definition.handler({ signal: new AbortController().signal }), {
-    kind: 'error', text: `Install Runtime: ${RUNTIME_URL}`,
-  })
 })
 
 test('verifyManifest rejects a digest mismatch', async () => {
@@ -236,6 +251,25 @@ test('ensureCurrentUserOwnership targets only the staged helper root', async () 
   assert.equal(verifiedPath, 'C:\\Users\\ubs\\.dsh\\cua-helper\\.stage-x\\payload')
 })
 
+test('reuseInstalledHelper does not hide owner repair failure as a missing helper', async () => {
+  const { HELPER_RELATIVE_PATH, setup } = await load()
+  const home = await mkdtemp(join(tmpdir(), 'cua-helper-owner-failure-'))
+  const current = join(home, HELPER_RELATIVE_PATH)
+  const bytes = Buffer.from('valid-helper')
+  await mkdir(current, { recursive: true })
+  await writeFile(join(current, 'dsh-cua-windows.exe'), bytes)
+  await writeFile(join(current, 'cua-helper.json'), JSON.stringify(makeManifest(bytes)))
+  let downloads = 0
+  const editor = { entries: () => [], insert: async () => {} }
+  await assert.rejects(() => setup({
+    ctx: { configEditor: editor }, platform: 'win32', arch: 'arm64', home,
+    detectRuntimeFn: async () => ({ installed: true, version: '10.0.15' }),
+    ensureOwnershipFn: async () => { throw new Error('owner repair denied') },
+    fetchImpl: async () => { downloads++; throw new Error('download should not run') },
+  }), /owner repair denied/)
+  assert.equal(downloads, 0)
+})
+
 test('setup stops before download or config when Desktop Runtime is missing', async () => {
   const { setup, RUNTIME_URL } = await load()
   let downloads = 0
@@ -244,6 +278,71 @@ test('setup stops before download or config when Desktop Runtime is missing', as
     fetchImpl: async () => { downloads++; throw new Error('must not download') },
   }), new RegExp(RUNTIME_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   assert.equal(downloads, 0)
+})
+
+test('setup reuses a valid local helper without network access', async () => {
+  const { HELPER_RELATIVE_PATH, setup } = await load()
+  const home = await mkdtemp(join(tmpdir(), 'cua-helper-offline-'))
+  const current = join(home, HELPER_RELATIVE_PATH)
+  const executableBytes = Buffer.from('installed-helper')
+  const manifest = makeManifest(executableBytes)
+  await mkdir(current, { recursive: true })
+  await writeFile(join(current, 'dsh-cua-windows.exe'), executableBytes)
+  await writeFile(join(current, 'cua-helper.json'), JSON.stringify(manifest))
+  await writeFile(join(current, 'dsh-cua-windows.log'), 'runtime log')
+  const entries = []
+  const editor = {
+    entries: () => entries,
+    insert: async row => { entries.push({ options: structuredClone(row) }) },
+  }
+  let downloads = 0
+  let ownerTarget
+  const result = await setup({
+    ctx: { configEditor: editor }, platform: 'win32', arch: 'arm64', home,
+    detectRuntimeFn: async () => ({ installed: true, version: '10.0.15' }),
+    fetchImpl: async () => { downloads++; throw new Error('offline') },
+    ensureOwnershipFn: async target => { ownerTarget = target },
+  })
+  assert.equal(downloads, 0)
+  assert.equal(ownerTarget, current)
+  assert.equal(result.helperPath, join(current, 'dsh-cua-windows.exe'))
+  assert.equal(result.reused, true)
+  assert.equal(entries.find(entry => entry.options.id === 'cua-windows').options.config.helperPath, result.helperPath)
+})
+
+test('AbortSignal reaches runtime and helper child operations', async () => {
+  const { detectRuntime, ensureCurrentUserOwnership, installHelper } = await load()
+  const controller = new AbortController()
+  let runtimeSignal
+  await detectRuntime(async (_command, _args, options) => {
+    runtimeSignal = options.signal
+    return 'Microsoft.WindowsDesktop.App 10.0.15 [C:\\Program Files\\dotnet]'
+  }, controller.signal)
+  const ownershipSignals = []
+  await ensureCurrentUserOwnership('C:\\stage\\payload', {
+    signal: controller.signal,
+    getCurrentUser: async signal => { ownershipSignals.push(signal); return 'NanaBubu\\ubs' },
+    run: async (_command, _args, options) => { ownershipSignals.push(options.signal) },
+    verifyOwner: async (_target, signal) => { ownershipSignals.push(signal); return 'NanaBubu\\ubs' },
+  })
+  const home = await mkdtemp(join(tmpdir(), 'cua-helper-signal-'))
+  const bytes = Buffer.from('helper')
+  let extractSignal
+  let ownerSignal
+  await installHelper({
+    zipBytes: Buffer.from('archive'), home, signal: controller.signal,
+    extractArchive: async (_zip, destination, signal) => {
+      extractSignal = signal
+      await mkdir(destination, { recursive: true })
+      await writeFile(join(destination, 'dsh-cua-windows.exe'), bytes)
+      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify(makeManifest(bytes)))
+    },
+    ensureOwnership: async (_target, options) => { ownerSignal = options.signal },
+  })
+  assert.equal(runtimeSignal, controller.signal)
+  assert.deepEqual(ownershipSignals, [controller.signal, controller.signal, controller.signal])
+  assert.equal(extractSignal, controller.signal)
+  assert.equal(ownerSignal, controller.signal)
 })
 
 test('fetchRelease supplies a bounded abort signal', async () => {

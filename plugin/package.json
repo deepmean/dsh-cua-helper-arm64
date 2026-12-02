@@ -1,7 +1,7 @@
 {
   "name": "@deepmean/dsh-cua-helper-setup",
-  "version": "0.1.0",
-  "description": "Lightweight Windows ARM64 Computer Use helper setup for DSH",
+  "version": "0.2.0",
+  "description": "Automatic lightweight Windows ARM64 Computer Use helper setup for DSH",
   "type": "module",
   "private": true,
   "main": "index.js",
@@ -9,7 +9,7 @@
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json"
   },
-  "files": ["index.js", "cordis.patch.yml", "locale", "docs", "icon.svg", "package.json"],
+  "files": ["README.md", "index.js", "automatic.js", "cordis.patch.yml", "locale", "icon.svg", "package.json"],
   "engines": { "dsh": "^0.2.3-alpha.3" },
   "icon": "./icon.svg",
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }

@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:f
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { recordSetupResult, registerAutomaticSetup } from './automatic.js'
 
 const execFile = promisify(execFileCallback)
 
@@ -11,6 +12,8 @@ export const RUNTIME_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/1
 export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-build-46812970377-1/cua-helper-win-arm64-framework.zip'
 export const RELEASE_SHA256 = '43fbbf2c8c2e77c9871640d30307d1221449f1f41a6ff7f2503a0ff8697e217f'
 export const RUNTIME_NAME = 'Microsoft.WindowsDesktop.App'
+export const RELEASE_VERSION = '0.2.3-alpha.3'
+export const RELEASE_SOURCE = 'deepseek-ai/deepseek-harness@841f76d3c51966375ebed9b25512ebce4ac02079'
 // Keep the framework-dependent helper beside an existing self-contained helper
 // so setup can update without terminating a running provider-owned process.
 export const HELPER_RELATIVE_PATH = join('cua-helper', 'win-arm64-framework')
@@ -21,10 +24,10 @@ export function isSupportedHost(platform = process.platform, arch = process.arch
   return platform === 'win32' && arch === 'arm64'
 }
 
-export async function detectRuntime(exec = defaultExec) {
+export async function detectRuntime(exec = defaultExec, signal) {
   let output
   try {
-    output = await exec('dotnet', ['--list-runtimes'])
+    output = await exec('dotnet', ['--list-runtimes'], { signal })
   } catch (error) {
     if (error?.code === 'ENOENT') throw new Error(`.NET Desktop Runtime was not found. Install it from: ${RUNTIME_URL}`, { cause: error })
     throw new Error(`Could not query .NET runtimes: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
@@ -37,8 +40,8 @@ function compareVersions(left, right) {
   return left.split('.').map(Number).map((value, index) => value - Number(right.split('.')[index] ?? 0)).find(value => value !== 0) ?? 0
 }
 
-async function defaultExec(command, args) {
-  const result = await execFile(command, args, { windowsHide: true })
+async function defaultExec(command, args, options = {}) {
+  const result = await execFile(command, args, { windowsHide: true, ...options })
   return result.stdout
 }
 
@@ -46,7 +49,8 @@ export async function verifyManifest(root, manifest, { allowRuntimeLog = false }
   if (manifest?.schemaVersion !== 1 || manifest.platform !== 'windows' || manifest.architecture !== 'arm64') {
     throw new Error('CUA helper manifest platform/architecture is invalid')
   }
-  if (manifest.runtime !== 'Microsoft.WindowsDesktop.App 10.*' || !manifest.version || !manifest.source) {
+  if (manifest.runtime !== 'Microsoft.WindowsDesktop.App 10.*'
+    || manifest.version !== RELEASE_VERSION || manifest.source !== RELEASE_SOURCE) {
     throw new Error('CUA helper manifest runtime/version/source is invalid')
   }
   if (!manifest.files || typeof manifest.files !== 'object' || Array.isArray(manifest.files)) {
@@ -97,30 +101,34 @@ export function verifyArchiveDigest(bytes, expected = RELEASE_SHA256) {
 }
 
 export async function ensureCurrentUserOwnership(directory, {
-  getCurrentUser = async () => defaultExec('whoami.exe', []),
+  getCurrentUser = async signal => defaultExec('whoami.exe', [], { signal }),
   run = defaultExec,
-  verifyOwner = async target => {
+  verifyOwner = async (target, signal) => {
     const literal = `'${target.replaceAll("'", "''")}'`
-    return defaultExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath ${literal}).Owner`])
+    return defaultExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Acl -LiteralPath ${literal}).Owner`], { signal })
   },
+  signal,
 } = {}) {
-  const owner = String(await getCurrentUser()).trim()
+  signal?.throwIfAborted()
+  const owner = String(await getCurrentUser(signal)).trim()
   if (!owner) throw new Error('Could not resolve the current Windows user for helper ownership')
-  await run('icacls.exe', [directory, '/setowner', owner, '/T', '/C'])
-  const actualOwner = String(await verifyOwner(directory)).trim()
+  await run('icacls.exe', [directory, '/setowner', owner, '/T', '/C'], { signal })
+  const actualOwner = String(await verifyOwner(directory, signal)).trim()
   if (actualOwner.toLowerCase() !== owner.toLowerCase()) {
     throw new Error(`Helper ownership verification failed: expected ${owner}, found ${actualOwner || 'unknown'}`)
   }
   return owner
 }
 
-export async function fetchRelease(fetchImpl = fetch, url = RELEASE_ZIP_URL, timeoutMs = 60_000) {
-  const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
+export async function fetchRelease(fetchImpl = fetch, url = RELEASE_ZIP_URL, timeoutMs = 60_000, signal) {
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const response = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
   if (!response.ok) throw new Error(`Could not download CUA helper (${response.status}) from ${url}`)
   return Buffer.from(await response.arrayBuffer())
 }
 
-export async function installHelper({ zipBytes, home, extractArchive = extractZip, ensureOwnership = ensureCurrentUserOwnership, renameImpl = rename }) {
+export async function installHelper({ zipBytes, home, extractArchive = extractZip, ensureOwnership = ensureCurrentUserOwnership, renameImpl = rename, signal }) {
+  signal?.throwIfAborted()
   const parent = join(home, HELPER_RELATIVE_PATH)
   await mkdir(dirname(parent), { recursive: true })
   const stage = await mkdtemp(join(dirname(parent), '.stage-'))
@@ -128,18 +136,23 @@ export async function installHelper({ zipBytes, home, extractArchive = extractZi
   const payload = join(stage, 'payload')
   try {
     await writeFile(zipPath, zipBytes)
-    await extractArchive(zipPath, payload)
+    await extractArchive(zipPath, payload, signal)
     const manifest = JSON.parse(await readFile(join(payload, 'cua-helper.json'), 'utf8'))
     const executable = await verifyManifest(payload, manifest)
+    signal?.throwIfAborted()
+    let reusable = false
     try {
       await verifyManifest(parent, manifest, { allowRuntimeLog: true })
-      await ensureOwnership(parent)
-      await rm(stage, { recursive: true, force: true })
-      return join(parent, manifest.executable ?? 'dsh-cua-windows.exe')
+      reusable = true
     } catch (error) {
       if (error?.code && error.code !== 'ENOENT') throw error
     }
-    await ensureOwnership(payload)
+    if (reusable) {
+      await ensureOwnership(parent, { signal })
+      return join(parent, manifest.executable ?? 'dsh-cua-windows.exe')
+    }
+    await ensureOwnership(payload, { signal })
+    signal?.throwIfAborted()
     const previous = `${parent}.previous-${randomUUID()}`
     let movedPrevious = false
     await renameImpl(parent, previous).then(() => { movedPrevious = true }).catch(error => { if (error.code !== 'ENOENT') throw error })
@@ -153,21 +166,21 @@ export async function installHelper({ zipBytes, home, extractArchive = extractZi
     }
     if (movedPrevious) await rm(previous, { recursive: true, force: true }).catch(() => {})
     return join(parent, manifest.executable ?? 'dsh-cua-windows.exe')
-  } catch (error) {
+  } finally {
     await rm(stage, { recursive: true, force: true })
-    throw error
   }
 }
 
-async function extractZip(zipPath, destination) {
+async function extractZip(zipPath, destination, signal) {
   const quote = value => `'${value.replaceAll("'", "''")}'`
   await execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     `New-Item -ItemType Directory -Force -Path ${quote(destination)} | Out-Null; Expand-Archive -LiteralPath ${quote(zipPath)} -DestinationPath ${quote(destination)} -Force`],
-  { windowsHide: true })
+  { windowsHide: true, signal })
 }
 
 export async function configureWindowsProvider(editor, entry, helperPath) {
   if (!editor || !entry) throw new Error('The cua-windows configuration entry is unavailable')
+  if (entry.options?.config?.helperPath === helperPath) return
   const edit = editor.editRow ?? editor.edit
   if (typeof edit !== 'function') throw new Error('The DSH configuration editor is unavailable')
   await edit.call(editor, entry, current => ({ ...current, helperPath }))
@@ -180,6 +193,45 @@ export function findWindowsProviderEntry(entries) {
   })
 }
 
+function findEntry(entries, id) {
+  return entries.find(candidate => candidate?.options?.id === id || candidate?.options?.id === `include:${id}`)
+}
+
+export async function ensureWindowsComponents(editor, helperPath) {
+  if (!editor?.entries || typeof editor.insert !== 'function') {
+    throw new Error('The DSH configuration editor cannot install Windows Computer Use components')
+  }
+  const ensure = async (id, name, config) => {
+    const existing = findEntry(editor.entries(), id)
+    if (existing) return existing
+    await editor.insert({ id, name, config })
+    return findEntry(editor.entries(), id)
+  }
+  await ensure('cua-provider-registry', '@deepseek-ai/dsh-computer-use', {})
+  const windows = findEntry(editor.entries(), 'cua-windows')
+  if (windows) await configureWindowsProvider(editor, windows, helperPath)
+  else await editor.insert({
+    id: 'cua-windows', name: '@deepseek-ai/dsh-cua-windows',
+    config: { agentPreset: 'ptc', helperPath },
+  })
+  await ensure('ui-cua', '@deepseek-ai/dsh-cua', {})
+}
+
+export async function reuseInstalledHelper({ home, ensureOwnership = ensureCurrentUserOwnership, signal }) {
+  const parent = join(home, HELPER_RELATIVE_PATH)
+  let executable
+  try {
+    signal?.throwIfAborted()
+    const manifest = JSON.parse(await readFile(join(parent, 'cua-helper.json'), 'utf8'))
+    executable = await verifyManifest(parent, manifest, { allowRuntimeLog: true })
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return undefined
+  }
+  await ensureOwnership(parent, { signal })
+  return executable
+}
+
 export async function waitForWindowsProvider(readEntries, { attempts = 12, delayMs = 1000, delay = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   for (let attempt = 0; attempt < attempts; attempt++) {
     const entry = findWindowsProviderEntry(readEntries())
@@ -189,38 +241,36 @@ export async function waitForWindowsProvider(readEntries, { attempts = 12, delay
   throw new Error('The cua-windows configuration entry did not appear after profile composition')
 }
 
-export async function setup({ ctx, platform = process.platform, arch = process.arch, fetchImpl = fetch, home = process.env.DSH_HOME || join(homedir(), '.dsh'), detectRuntimeFn = detectRuntime } = {}) {
+export async function setup({
+  ctx, platform = process.platform, arch = process.arch, fetchImpl = fetch,
+  home = process.env.DSH_HOME || join(homedir(), '.dsh'),
+  detectRuntimeFn = signal => detectRuntime(defaultExec, signal),
+  ensureOwnershipFn = ensureCurrentUserOwnership, signal,
+} = {}) {
+  signal?.throwIfAborted()
   if (!isSupportedHost(platform, arch)) return { skipped: true, reason: 'Windows ARM64 is required' }
-  const runtime = await detectRuntimeFn()
+  const runtime = await detectRuntimeFn(signal)
   if (!runtime.installed) throw new Error(`Install .NET 10 Windows Desktop Runtime (ARM64): ${RUNTIME_URL}`)
   const editor = ctx?.get?.('configEditor') ?? ctx?.configEditor
   if (!editor?.entries) throw new Error('DSH configEditor is unavailable; helper was not downloaded')
-  const entry = await waitForWindowsProvider(() => editor.entries())
-  const zipBytes = await fetchRelease(fetchImpl)
+  const installed = await reuseInstalledHelper({ home, ensureOwnership: ensureOwnershipFn, signal })
+  if (installed) {
+    await ensureWindowsComponents(editor, installed)
+    return { skipped: false, reused: true, runtime: runtime.version, helperPath: installed }
+  }
+  const zipBytes = await fetchRelease(fetchImpl, RELEASE_ZIP_URL, 60_000, signal)
   verifyArchiveDigest(zipBytes)
-  const executable = await installHelper({ zipBytes, home })
-  await configureWindowsProvider(editor, entry, executable)
-  return { skipped: false, runtime: runtime.version, helperPath: executable }
-}
-
-export function registerSetupCommand(ctx, runSetup = () => setup({ ctx })) {
-  return ctx.commands.register({
-    name: 'cua-helper-setup',
-    description: 'Download and configure the lightweight Windows ARM64 Computer Use helper',
-    handler: async ({ signal }) => {
-      try {
-        signal.throwIfAborted()
-        const result = await runSetup()
-        if (result.skipped) return { kind: 'error', text: result.reason }
-        return { kind: 'success', text: `CUA helper configured: ${result.helperPath}` }
-      } catch (error) {
-        return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
-      }
-    },
-  })
+  const executable = await installHelper({ zipBytes, home, signal, ensureOwnership: ensureOwnershipFn })
+  signal?.throwIfAborted()
+  await ensureWindowsComponents(editor, executable)
+  return { skipped: false, reused: false, runtime: runtime.version, helperPath: executable }
 }
 
 export async function apply(ctx) {
-  const dispose = registerSetupCommand(ctx)
-  ctx.effect(() => dispose)
+  registerAutomaticSetup(ctx, async ({ signal }) => {
+    const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+    const result = await setup({ ctx, signal, home })
+    if (!result.skipped) await recordSetupResult(home, result)
+    return result
+  })
 }

@@ -1,7 +1,7 @@
 {
   "name": "@deepmean/dsh-cua-helper-setup",
-  "version": "0.1.0",
-  "description": "Lightweight Windows ARM64 Computer Use helper setup for DSH",
+  "version": "0.2.0",
+  "description": "Automatic lightweight Windows ARM64 Computer Use helper setup for DSH",
   "private": true,
   "type": "module",
   "main": "./plugin/index.js",

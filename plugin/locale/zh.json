@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Windows ARM64 自动电脑操作配置",
-    "description": "准备轻量 ARM64 辅助程序，并在 Windows 自动电脑操作启用后提供一键配置。",
-    "detail": "plugin/docs/DETAIL.md"
+    "description": "唯一依赖是 .NET Windows Desktop Runtime 10.x ARM64；添加后自动下载、校验并配置轻量电脑操作辅助程序，无需手动命令、下载或配置。"
   }
 }
