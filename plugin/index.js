@@ -8,8 +8,8 @@ import { promisify } from 'node:util'
 const execFile = promisify(execFileCallback)
 
 export const RUNTIME_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer'
-export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-v0.2.3-alpha.3/cua-helper-win-arm64-framework.zip'
-export const RELEASE_SHA256 = 'b19d66bb77fb7a3cfb95890b8f80f108bb0abae7431db88b68621f85bf189273'
+export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-build-46812970377-1/cua-helper-win-arm64-framework.zip'
+export const RELEASE_SHA256 = '43fbbf2c8c2e77c9871640d30307d1221449f1f41a6ff7f2503a0ff8697e217f'
 export const RUNTIME_NAME = 'Microsoft.WindowsDesktop.App'
 // Keep the framework-dependent helper beside an existing self-contained helper
 // so setup can update without terminating a running provider-owned process.

@@ -131,5 +131,10 @@ test('verifyArchiveDigest rejects an unpinned release archive', async () => {
 
 test('release digest matches the published framework helper archive', async () => {
   const { RELEASE_SHA256 } = await load()
-  assert.equal(RELEASE_SHA256, 'b19d66bb77fb7a3cfb95890b8f80f108bb0abae7431db88b68621f85bf189273')
+  assert.equal(RELEASE_SHA256, '43fbbf2c8c2e77c9871640d30307d1221449f1f41a6ff7f2503a0ff8697e217f')
+})
+
+test('release URL pins an immutable build tag', async () => {
+  const { RELEASE_ZIP_URL } = await load()
+  assert.match(RELEASE_ZIP_URL, /releases\/download\/cua-helper-build-46812970377-1\//)
 })
