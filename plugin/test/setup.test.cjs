@@ -1,8 +1,10 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises')
+const { mkdtemp, mkdir, readFile, rename, rm, writeFile } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
-const { join } = require('node:path')
+const { dirname, join } = require('node:path')
+const { createHash } = require('node:crypto')
+const { setTimeout: delay } = require('node:timers/promises')
 
 const load = () => import('../index.js')
 const temporaryDirectories = new Set()
@@ -23,7 +25,7 @@ test('test temp fixture cleanup removes all registered directories', async () =>
   assert.equal(temporaryDirectories.has(directory), true)
 })
 const makeManifest = (fileBytes, expectedDigest) => {
-  const digest = expectedDigest ?? require('node:crypto').createHash('sha256').update(fileBytes).digest('hex')
+  const digest = expectedDigest ?? sha256(fileBytes)
   return {
     schemaVersion: 1,
     platform: 'windows',
@@ -36,6 +38,7 @@ const makeManifest = (fileBytes, expectedDigest) => {
     files: { 'dsh-cua-windows.exe': digest },
   }
 }
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 test('detectRuntime accepts Windows Desktop Runtime 10', async () => {
   const { detectRuntime } = await load()
@@ -48,6 +51,8 @@ test('repository root is directly installable as a DSH bundle', async () => {
   assert.equal(root.name, '@deepmean/dsh-cua-helper-setup')
   assert.equal(root.main, './plugin/index.js')
   assert.equal(root.dsh.bundle.patch, './plugin/cordis.patch.yml')
+  const plugin = JSON.parse(await readFile(join(__dirname, '../package.json'), 'utf8'))
+  assert.equal(plugin.version, root.version)
   assert.ok(root.files.includes('plugin'))
 })
 
@@ -198,7 +203,7 @@ test('installHelper creates a missing helper parent directory', async () => {
   })
   assert.equal(ownerTarget.endsWith('\\payload'), true)
   assert.equal(ownerTarget.startsWith(join(home, 'cua-helper')), true)
-  assert.equal(executable, join(home, HELPER_RELATIVE_PATH, 'dsh-cua-windows.exe'))
+  assert.equal(dirname(dirname(executable)), dirname(join(home, HELPER_RELATIVE_PATH)))
   assert.equal(await readFile(executable, 'utf8'), 'new-helper')
 })
 
@@ -231,18 +236,44 @@ test('installHelper reuses a verified installed helper with its runtime log', as
   assert.equal(await readFile(join(current, 'dsh-cua-windows.log'), 'utf8'), 'runtime log')
 })
 
-test('installHelper restores the prior helper when the staged rename fails', async () => {
+test('installHelper publishes beside a locked helper and reuses the new directory offline', async () => {
+  const { HELPER_RELATIVE_PATH, installHelper, reuseInstalledHelper } = await load()
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-locked-'))
+  const current = join(home, HELPER_RELATIVE_PATH)
+  await mkdir(current, { recursive: true })
+  await writeFile(join(current, 'dsh-cua-windows.exe'), 'old-helper')
+  const bytes = Buffer.from('new-helper')
+  const manifest = JSON.stringify(makeManifest(bytes))
+  const ensureOwnership = async () => {}
+  const executable = await installHelper({
+    zipBytes: Buffer.from('archive'), home, ensureOwnership,
+    renameImpl: async (from, to) => {
+      if (from === current || to === current) throw Object.assign(new Error('directory locked by Windows'), { code: 'EPERM' })
+      return rename(from, to)
+    },
+    extractArchive: async (_zip, destination) => {
+      await mkdir(destination, { recursive: true })
+      await writeFile(join(destination, 'dsh-cua-windows.exe'), bytes)
+      await writeFile(join(destination, 'cua-helper.json'), manifest)
+    },
+  })
+  assert.notEqual(dirname(executable), current)
+  assert.equal(dirname(dirname(executable)), dirname(current))
+  assert.equal(await readFile(executable, 'utf8'), 'new-helper')
+  assert.equal(await readFile(join(current, 'dsh-cua-windows.exe'), 'utf8'), 'old-helper')
+  const reused = await reuseInstalledHelper({ home, ensureOwnership, manifestSha256: sha256(manifest) })
+  assert.equal(reused, executable)
+})
+
+test('installHelper preserves the old helper when publishing the new directory fails', async () => {
   const { HELPER_RELATIVE_PATH, installHelper } = await load()
   const home = await makeTempDir(join(tmpdir(), 'cua-helper-rollback-'))
   const current = join(home, HELPER_RELATIVE_PATH)
   await mkdir(current, { recursive: true })
   await writeFile(join(current, 'dsh-cua-windows.exe'), 'old-helper')
   const newBytes = Buffer.from('new-helper')
-  let renames = 0
-  const renameImpl = async (from, to) => {
-    renames++
-    if (renames === 2) throw Object.assign(new Error('simulated swap failure'), { code: 'EIO' })
-    return require('node:fs/promises').rename(from, to)
+  const renameImpl = async () => {
+    throw Object.assign(new Error('simulated publication failure'), { code: 'EIO' })
   }
   await assert.rejects(() => installHelper({
     zipBytes: Buffer.from('archive'), home, renameImpl, ensureOwnership: async () => {},
@@ -251,7 +282,7 @@ test('installHelper restores the prior helper when the staged rename fails', asy
       await writeFile(join(destination, 'dsh-cua-windows.exe'), newBytes)
       await writeFile(join(destination, 'cua-helper.json'), JSON.stringify(makeManifest(newBytes)))
     },
-  }), /simulated swap failure/)
+  }), /simulated publication failure/)
   assert.equal(await readFile(join(current, 'dsh-cua-windows.exe'), 'utf8'), 'old-helper')
 })
 
@@ -273,13 +304,15 @@ test('reuseInstalledHelper does not hide owner repair failure as a missing helpe
   const home = await makeTempDir(join(tmpdir(), 'cua-helper-owner-failure-'))
   const current = join(home, HELPER_RELATIVE_PATH)
   const bytes = Buffer.from('valid-helper')
+  const manifest = JSON.stringify(makeManifest(bytes))
   await mkdir(current, { recursive: true })
   await writeFile(join(current, 'dsh-cua-windows.exe'), bytes)
-  await writeFile(join(current, 'cua-helper.json'), JSON.stringify(makeManifest(bytes)))
+  await writeFile(join(current, 'cua-helper.json'), manifest)
   let downloads = 0
   const editor = { entries: () => [], insert: async () => {} }
   await assert.rejects(() => setup({
     ctx: { configEditor: editor }, platform: 'win32', arch: 'arm64', home,
+    manifestSha256: sha256(manifest),
     detectRuntimeFn: async () => ({ installed: true, version: '10.0.15' }),
     ensureOwnershipFn: async () => { throw new Error('owner repair denied') },
     fetchImpl: async () => { downloads++; throw new Error('download should not run') },
@@ -297,25 +330,28 @@ test('setup stops before download or config when Desktop Runtime is missing', as
   assert.equal(downloads, 0)
 })
 
-test('setup reuses a valid local helper without network access', async () => {
+test('setup reuses a valid local helper offline when helperPath is a Loader expression', async () => {
   const { HELPER_RELATIVE_PATH, setup } = await load()
   const home = await makeTempDir(join(tmpdir(), 'cua-helper-offline-'))
   const current = join(home, HELPER_RELATIVE_PATH)
   const executableBytes = Buffer.from('installed-helper')
-  const manifest = makeManifest(executableBytes)
+  const manifest = JSON.stringify(makeManifest(executableBytes))
   await mkdir(current, { recursive: true })
   await writeFile(join(current, 'dsh-cua-windows.exe'), executableBytes)
-  await writeFile(join(current, 'cua-helper.json'), JSON.stringify(manifest))
+  await writeFile(join(current, 'cua-helper.json'), manifest)
   await writeFile(join(current, 'dsh-cua-windows.log'), 'runtime log')
-  const entries = []
+  const windows = { options: { id: 'cua-windows', config: { helperPath: { __jsExpr: 'dshHomePath("old-helper.exe")' } } } }
+  const entries = [windows]
   const editor = {
     entries: () => entries,
     insert: async row => { entries.push({ options: structuredClone(row) }) },
+    editRow: async (entry, change) => { entry.options.config = change(entry.options.config) },
   }
   let downloads = 0
   let ownerTarget
   const result = await setup({
     ctx: { configEditor: editor }, platform: 'win32', arch: 'arm64', home,
+    manifestSha256: sha256(manifest),
     detectRuntimeFn: async () => ({ installed: true, version: '10.0.15' }),
     fetchImpl: async () => { downloads++; throw new Error('offline') },
     ensureOwnershipFn: async target => { ownerTarget = target },
@@ -324,7 +360,7 @@ test('setup reuses a valid local helper without network access', async () => {
   assert.equal(ownerTarget, current)
   assert.equal(result.helperPath, join(current, 'dsh-cua-windows.exe'))
   assert.equal(result.reused, true)
-  assert.equal(entries.find(entry => entry.options.id === 'cua-windows').options.config.helperPath, result.helperPath)
+  assert.equal(windows.options.config.helperPath, result.helperPath)
 })
 
 test('AbortSignal reaches runtime and helper child operations', async () => {
@@ -368,6 +404,18 @@ test('fetchRelease supplies a bounded abort signal', async () => {
   await fetchRelease(async (_url, supplied) => { options = supplied; return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) } }, 'https://example.invalid/helper.zip', 1234)
   assert.equal(options.signal instanceof AbortSignal, true)
   assert.equal(options.signal.aborted, false)
+})
+
+test('fetchRelease reports a response-body timeout and preserves caller cancellation', async () => {
+  const { fetchRelease } = await load()
+  const onBody = async (_url, { signal }) => ({
+    ok: true, arrayBuffer: () => delay(1000, undefined, { signal }),
+  })
+  await assert.rejects(() => fetchRelease(onBody, 'https://example.invalid/helper.zip', 5), /download timed out/i)
+  const controller = new AbortController()
+  const cancelled = new Error('caller cancelled')
+  controller.abort(cancelled)
+  await assert.rejects(() => fetchRelease(onBody, 'https://example.invalid/helper.zip', 1000, controller.signal), error => error === cancelled)
 })
 
 test('verifyArchiveDigest rejects an unpinned release archive', async () => {

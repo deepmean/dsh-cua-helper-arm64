@@ -1,6 +1,6 @@
 {
   "name": "@deepmean/dsh-cua-helper-setup",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Automatic lightweight Windows ARM64 Computer Use helper setup for DSH",
   "type": "module",
   "private": true,

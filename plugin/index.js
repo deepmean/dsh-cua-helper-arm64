@@ -2,7 +2,7 @@ import { execFile as execFileCallback } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { recordSetupResult, registerAutomaticSetup } from './automatic.js'
 
@@ -11,12 +11,12 @@ const execFile = promisify(execFileCallback)
 export const RUNTIME_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer'
 export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-build-46812970377-1/cua-helper-win-arm64-framework.zip'
 export const RELEASE_SHA256 = '43fbbf2c8c2e77c9871640d30307d1221449f1f41a6ff7f2503a0ff8697e217f'
+export const RELEASE_MANIFEST_SHA256 = '82046f5f2ed4a08a05a536b19178ec0b5cdb5a744d46f4d3216786c7a22642b6'
 export const RUNTIME_NAME = 'Microsoft.WindowsDesktop.App'
 export const RELEASE_VERSION = '0.2.3-alpha.3'
 export const RELEASE_SOURCE = 'deepseek-ai/deepseek-harness@841f76d3c51966375ebed9b25512ebce4ac02079'
-// Keep the framework-dependent helper beside an existing self-contained helper
-// so setup can update without terminating a running provider-owned process.
 export const HELPER_RELATIVE_PATH = join('cua-helper', 'win-arm64-framework')
+const releaseDirectoryPrefix = `${basename(HELPER_RELATIVE_PATH)}-${RELEASE_SHA256.slice(0, 12)}-`
 
 export const inject = ['configEditor']
 
@@ -121,51 +121,48 @@ export async function ensureCurrentUserOwnership(directory, {
 }
 
 export async function fetchRelease(fetchImpl = fetch, url = RELEASE_ZIP_URL, timeoutMs = 60_000, signal) {
+  signal?.throwIfAborted()
   const timeout = AbortSignal.timeout(timeoutMs)
-  const response = await fetchImpl(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
-  if (!response.ok) throw new Error(`Could not download CUA helper (${response.status}) from ${url}`)
-  return Buffer.from(await response.arrayBuffer())
+  const downloadSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+  try {
+    const response = await fetchImpl(url, { signal: downloadSignal })
+    if (!response.ok) throw new Error(`Could not download CUA helper (${response.status}) from ${url}`)
+    const bytes = await response.arrayBuffer()
+    downloadSignal.throwIfAborted()
+    return Buffer.from(bytes)
+  } catch (error) {
+    if (downloadSignal.aborted && timeout.aborted && downloadSignal.reason === timeout.reason) {
+      throw new Error(`CUA helper download timed out after ${timeoutMs / 1000}s. Check access to GitHub Releases: ${url}`, { cause: error })
+    }
+    signal?.throwIfAborted()
+    throw error
+  }
 }
 
 export async function installHelper({ zipBytes, home, extractArchive = extractZip, ensureOwnership = ensureCurrentUserOwnership, renameImpl = rename, signal }) {
   signal?.throwIfAborted()
-  const parent = join(home, HELPER_RELATIVE_PATH)
-  await mkdir(dirname(parent), { recursive: true })
-  const stage = await mkdtemp(join(dirname(parent), '.stage-'))
+  const helperRoot = dirname(join(home, HELPER_RELATIVE_PATH))
+  await mkdir(helperRoot, { recursive: true })
+  const stage = await mkdtemp(join(helperRoot, '.stage-'))
   const zipPath = join(stage, 'helper.zip')
   const payload = join(stage, 'payload')
   try {
     await writeFile(zipPath, zipBytes)
     await extractArchive(zipPath, payload, signal)
-    const manifest = JSON.parse(await readFile(join(payload, 'cua-helper.json'), 'utf8'))
-    const executable = await verifyManifest(payload, manifest)
-    signal?.throwIfAborted()
-    let reusable = false
-    try {
-      await verifyManifest(parent, manifest, { allowRuntimeLog: true })
-      reusable = true
-    } catch (error) {
-      if (error?.code && error.code !== 'ENOENT') throw error
-    }
-    if (reusable) {
-      await ensureOwnership(parent, { signal })
-      return join(parent, manifest.executable ?? 'dsh-cua-windows.exe')
-    }
+    const manifestBytes = await readFile(join(payload, 'cua-helper.json'))
+    const manifest = JSON.parse(manifestBytes.toString('utf8'))
+    await verifyManifest(payload, manifest)
+    const existing = await reuseInstalledHelper({
+      home, ensureOwnership, signal, manifestSha256: createHash('sha256').update(manifestBytes).digest('hex'),
+    })
+    if (existing) return existing
     await ensureOwnership(payload, { signal })
     signal?.throwIfAborted()
-    const previous = `${parent}.previous-${randomUUID()}`
-    let movedPrevious = false
-    await renameImpl(parent, previous).then(() => { movedPrevious = true }).catch(error => { if (error.code !== 'ENOENT') throw error })
-    try {
-      await renameImpl(payload, parent)
-    } catch (error) {
-      if (movedPrevious) await renameImpl(previous, parent).catch(restoreError => {
-        throw new AggregateError([error, restoreError], 'Helper install failed and the previous helper could not be restored')
-      })
-      throw error
-    }
-    if (movedPrevious) await rm(previous, { recursive: true, force: true }).catch(() => {})
-    return join(parent, manifest.executable ?? 'dsh-cua-windows.exe')
+    // Windows can lock every ancestor of a running helper. Publish the staged
+    // files into a fresh sibling and let the provider switch via helperPath.
+    const destination = join(helperRoot, `${releaseDirectoryPrefix}${randomUUID()}`)
+    await renameImpl(payload, destination)
+    return join(destination, manifest.executable ?? 'dsh-cua-windows.exe')
   } finally {
     await rm(stage, { recursive: true, force: true })
   }
@@ -197,17 +194,19 @@ function findEntry(entries, id) {
   return entries.find(candidate => candidate?.options?.id === id || candidate?.options?.id === `include:${id}`)
 }
 
-export async function ensureWindowsComponents(editor, helperPath) {
+export async function ensureWindowsComponents(editor, helperPath, signal) {
   if (!editor?.entries || typeof editor.insert !== 'function') {
     throw new Error('The DSH configuration editor cannot install Windows Computer Use components')
   }
   const ensure = async (id, name, config) => {
+    signal?.throwIfAborted()
     const existing = findEntry(editor.entries(), id)
     if (existing) return existing
     await editor.insert({ id, name, config })
     return findEntry(editor.entries(), id)
   }
   await ensure('cua-provider-registry', '@deepseek-ai/dsh-computer-use', {})
+  signal?.throwIfAborted()
   const windows = findEntry(editor.entries(), 'cua-windows')
   if (windows) await configureWindowsProvider(editor, windows, helperPath)
   else await editor.insert({
@@ -217,19 +216,36 @@ export async function ensureWindowsComponents(editor, helperPath) {
   await ensure('ui-cua', '@deepseek-ai/dsh-cua', {})
 }
 
-export async function reuseInstalledHelper({ home, ensureOwnership = ensureCurrentUserOwnership, signal }) {
-  const parent = join(home, HELPER_RELATIVE_PATH)
-  let executable
-  try {
+export async function reuseInstalledHelper({
+  home, ensureOwnership = ensureCurrentUserOwnership, manifestSha256 = RELEASE_MANIFEST_SHA256, preferredPath, signal,
+}) {
+  signal?.throwIfAborted()
+  const legacyPath = join(home, HELPER_RELATIVE_PATH)
+  const helperRoot = dirname(legacyPath)
+  const entries = await readdir(helperRoot, { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  const directories = entries.filter(entry => entry.isDirectory() && (entry.name === basename(legacyPath)
+    || entry.name.startsWith(releaseDirectoryPrefix))).map(entry => join(helperRoot, entry.name)).sort()
+  const preferred = typeof preferredPath === 'string' ? dirname(preferredPath) : legacyPath
+  if (directories.includes(preferred)) directories.unshift(...directories.splice(directories.indexOf(preferred), 1))
+  for (const directory of directories) {
     signal?.throwIfAborted()
-    const manifest = JSON.parse(await readFile(join(parent, 'cua-helper.json'), 'utf8'))
-    executable = await verifyManifest(parent, manifest, { allowRuntimeLog: true })
-  } catch (error) {
-    if (signal?.aborted) throw error
-    return undefined
+    let executable
+    try {
+      const bytes = await readFile(join(directory, 'cua-helper.json'), { signal })
+      if (createHash('sha256').update(bytes).digest('hex') !== manifestSha256) continue
+      executable = await verifyManifest(directory, JSON.parse(bytes.toString('utf8')), { allowRuntimeLog: true })
+    } catch {
+      signal?.throwIfAborted()
+      continue
+    }
+    signal?.throwIfAborted()
+    await ensureOwnership(directory, { signal })
+    signal?.throwIfAborted()
+    return executable
   }
-  await ensureOwnership(parent, { signal })
-  return executable
 }
 
 export async function waitForWindowsProvider(readEntries, { attempts = 12, delayMs = 1000, delay = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
@@ -245,7 +261,7 @@ export async function setup({
   ctx, platform = process.platform, arch = process.arch, fetchImpl = fetch,
   home = process.env.DSH_HOME || join(homedir(), '.dsh'),
   detectRuntimeFn = signal => detectRuntime(defaultExec, signal),
-  ensureOwnershipFn = ensureCurrentUserOwnership, signal,
+  ensureOwnershipFn = ensureCurrentUserOwnership, manifestSha256 = RELEASE_MANIFEST_SHA256, signal,
 } = {}) {
   signal?.throwIfAborted()
   if (!isSupportedHost(platform, arch)) return { skipped: true, reason: 'Windows ARM64 is required' }
@@ -253,16 +269,17 @@ export async function setup({
   if (!runtime.installed) throw new Error(`Install .NET 10 Windows Desktop Runtime (ARM64): ${RUNTIME_URL}`)
   const editor = ctx?.get?.('configEditor') ?? ctx?.configEditor
   if (!editor?.entries) throw new Error('DSH configEditor is unavailable; helper was not downloaded')
-  const installed = await reuseInstalledHelper({ home, ensureOwnership: ensureOwnershipFn, signal })
+  const preferredPath = findWindowsProviderEntry(editor.entries())?.options?.config?.helperPath
+  const installed = await reuseInstalledHelper({ home, ensureOwnership: ensureOwnershipFn, manifestSha256, preferredPath, signal })
   if (installed) {
-    await ensureWindowsComponents(editor, installed)
+    await ensureWindowsComponents(editor, installed, signal)
     return { skipped: false, reused: true, runtime: runtime.version, helperPath: installed }
   }
   const zipBytes = await fetchRelease(fetchImpl, RELEASE_ZIP_URL, 60_000, signal)
   verifyArchiveDigest(zipBytes)
   const executable = await installHelper({ zipBytes, home, signal, ensureOwnership: ensureOwnershipFn })
   signal?.throwIfAborted()
-  await ensureWindowsComponents(editor, executable)
+  await ensureWindowsComponents(editor, executable, signal)
   return { skipped: false, reused: false, runtime: runtime.version, helperPath: executable }
 }
 
@@ -270,6 +287,7 @@ export async function apply(ctx) {
   registerAutomaticSetup(ctx, async ({ signal }) => {
     const home = process.env.DSH_HOME || join(homedir(), '.dsh')
     const result = await setup({ ctx, signal, home })
+    signal.throwIfAborted()
     if (!result.skipped) await recordSetupResult(home, result)
     return result
   })

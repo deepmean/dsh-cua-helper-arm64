@@ -30,9 +30,9 @@ Manual extraction, when needed, uses a separate stable local folder:
 %USERPROFILE%\.dsh\cua-helper\win-arm64-framework\
 ```
 
-The helper path is `%USERPROFILE%\\.dsh\\cua-helper\\win-arm64-framework\\dsh-cua-windows.exe`.
-The setup bundle writes this path through the DSH configuration editor; users
-do not need to edit `cordis.patch.yml`.
+That folder is the legacy location. The setup bundle reuses it when it matches
+the pinned release. New installations use the digest-named directory described
+below. The bundle writes the chosen path through the DSH configuration editor.
 
 The helper is framework-dependent. Install the official Microsoft ARM64 Desktop
 Runtime before setup. If it is missing, the Host log records the official download
@@ -53,6 +53,10 @@ Setup starts after installation or activation completes. After a Host startup,
 the first Agent creation or resume automatically completes any pending setup.
 Successful setup is shared across sessions; failed setup is reported in the Host
 log and retried on a later session start (with a 30-second cooldown).
+
+A helper update is installed in a sibling directory named with the release digest.
+The provider then switches to the verified instance. The old directory stays
+available to any helper process still using it.
 
 ## ARM64 elevation fix
 

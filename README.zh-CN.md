@@ -23,10 +23,10 @@ github:deepmean/dsh-cua-helper-arm64
 1. 检查 Windows ARM64 和 Windows Desktop Runtime 10.x。
 2. 优先验证并复用已安装的 helper；若缺少或版本不匹配，则从不可变的公开 GitHub Release 下载。
 3. 校验归档 SHA-256、helper manifest、完整文件清单及逐文件 SHA-256。
-4. 将 helper 安装到 `%USERPROFILE%\.dsh\cua-helper\win-arm64-framework\`，并只修正该 helper 子树的所有者。
+4. 将新 helper 发布到 `$DSH_HOME/cua-helper/win-arm64-framework-<release摘要>-<实例ID>/` 并设置该子树所有者。使用带摘要的独立目录发布，不重命名正在运行的 helper 目录，因此更新时可保留当前进程。旧实例会保留，供仍在运行的 provider 使用。
 5. 通过 DSH 配置编辑器按需添加 Windows CUA 组件，并设置 `cua-windows.helperPath`。
 
-成功配置会在本机写入诊断记录 `%USERPROFILE%\.dsh\cua-helper\automatic-setup.json`。同一 Host 生命周期内只成功设置一次；并发触发会合并。失败原因（包括 Runtime 下载链接）写入 DSH Host 日志，后续会话启动会自动重试，最短间隔 30 秒。下载有超时限制；校验或安装失败时保留原有 helper。整个流程不会重启 DSH Host。
+成功配置会在本机写入诊断记录 `$DSH_HOME/cua-helper/automatic-setup.json`。插件加载期间只需成功配置一次，并发触发会合并。失败原因写入 DSH Host 日志，后续会话启动会自动重试，最短间隔 30 秒。GitHub 下载超时会明确提示超时。校验或安装失败时保留原有 helper。
 
 ## Helper 发布
 
@@ -37,8 +37,8 @@ helper 要求 `Microsoft.WindowsDesktop.App 10.*`。如果 Runtime 未安装，H
 ## 安全与数据
 
 - helper 来自公开 Release，无需 GitHub 凭据。
-- 插件固定 Release URL 和 SHA-256，并验证 manifest 中的架构、Runtime、source、version 及文件清单。
-- helper 目录 Owner 修复仅作用于 `%USERPROFILE%\.dsh\cua-helper\win-arm64-framework\`。
+- 插件固定发布包与清单的 SHA-256，并验证架构、运行时、源码版本和文件清单。
+- 所有权修复仅作用于正在安装或复用的 helper 子目录。
 - 更新时不结束正在运行的同版本 helper；正确版本会本地复用，不需联网。
 - macOS 继续使用官方 `cua-macos` provider；本插件只配置 Windows provider。
 
