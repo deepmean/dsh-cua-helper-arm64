@@ -8,13 +8,13 @@ import { recordSetupResult, registerAutomaticSetup } from './automatic.js'
 
 const execFile = promisify(execFileCallback)
 
-export const RUNTIME_URL = 'https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer'
-export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-build-46812970377-1/cua-helper-win-arm64-framework.zip'
-export const RELEASE_SHA256 = '43fbbf2c8c2e77c9871640d30307d1221449f1f41a6ff7f2503a0ff8697e217f'
-export const RELEASE_MANIFEST_SHA256 = '82046f5f2ed4a08a05a536b19178ec0b5cdb5a744d46f4d3216786c7a22642b6'
-export const RUNTIME_NAME = 'Microsoft.WindowsDesktop.App'
-export const RELEASE_VERSION = '0.2.3-alpha.3'
-export const RELEASE_SOURCE = 'deepseek-ai/deepseek-harness@841f76d3c51966375ebed9b25512ebce4ac02079'
+export const RUNTIME_URL = 'https://dotnet.microsoft.com/download/dotnet-framework/net481'
+export const RELEASE_ZIP_URL = 'https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-v0.3.0-alpha.1/cua-helper-win-arm64-framework.zip'
+export const RELEASE_SHA256 = 'a4da17bfab2f252b2d3f185c215b38f121b5a4cef1bb801f795611cd11620d98'
+export const RELEASE_MANIFEST_SHA256 = 'fda642aab7426af23add4c8db990a0402c7f38be87d36b71b8372182560fc6a9'
+export const RUNTIME_NAME = 'Microsoft .NET Framework 4.8.1'
+export const RELEASE_VERSION = '0.3.0-alpha.1'
+export const RELEASE_SOURCE = 'deepseek-ai/deepseek-harness@741a7ae1a55f760398cf93ae3fd9dbd97cb07e90'
 export const HELPER_RELATIVE_PATH = join('cua-helper', 'win-arm64-framework')
 const releaseDirectoryPrefix = `${basename(HELPER_RELATIVE_PATH)}-${RELEASE_SHA256.slice(0, 12)}-`
 
@@ -27,17 +27,14 @@ export function isSupportedHost(platform = process.platform, arch = process.arch
 export async function detectRuntime(exec = defaultExec, signal) {
   let output
   try {
-    output = await exec('dotnet', ['--list-runtimes'], { signal })
+    output = await exec('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full', '/v', 'Release', '/reg:64'], { signal })
   } catch (error) {
-    if (error?.code === 'ENOENT') throw new Error(`.NET Desktop Runtime was not found. Install it from: ${RUNTIME_URL}`, { cause: error })
-    throw new Error(`Could not query .NET runtimes: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+    signal?.throwIfAborted()
+    throw new Error(`Could not query .NET Framework: ${error instanceof Error ? error.message : String(error)}. Check ${RUNTIME_NAME}: ${RUNTIME_URL}`, { cause: error })
   }
-  const versions = [...String(output).matchAll(/Microsoft\.WindowsDesktop\.App\s+(10\.\d+(?:\.\d+)?)/g)].map(match => match[1])
-  return versions.length === 0 ? { installed: false } : { installed: true, version: versions.sort(compareVersions).at(-1) }
-}
-
-function compareVersions(left, right) {
-  return left.split('.').map(Number).map((value, index) => value - Number(right.split('.')[index] ?? 0)).find(value => value !== 0) ?? 0
+  const release = String(output).match(/^[ \t]*Release[ \t]+REG_DWORD[ \t]+(0x[\da-f]+|\d+)[ \t\r]*$/im)?.[1]
+  // net48 targets the v4 API; 4.8.1 is the first .NET Framework runtime native on ARM64.
+  return Number(release) >= 533320 ? { installed: true, version: '4.8.1' } : { installed: false }
 }
 
 async function defaultExec(command, args, options = {}) {
@@ -49,7 +46,7 @@ export async function verifyManifest(root, manifest, { allowRuntimeLog = false }
   if (manifest?.schemaVersion !== 1 || manifest.platform !== 'windows' || manifest.architecture !== 'arm64') {
     throw new Error('CUA helper manifest platform/architecture is invalid')
   }
-  if (manifest.runtime !== 'Microsoft.WindowsDesktop.App 10.*'
+  if (manifest.runtime !== RUNTIME_NAME
     || manifest.version !== RELEASE_VERSION || manifest.source !== RELEASE_SOURCE) {
     throw new Error('CUA helper manifest runtime/version/source is invalid')
   }
@@ -266,7 +263,7 @@ export async function setup({
   signal?.throwIfAborted()
   if (!isSupportedHost(platform, arch)) return { skipped: true, reason: 'Windows ARM64 is required' }
   const runtime = await detectRuntimeFn(signal)
-  if (!runtime.installed) throw new Error(`Install .NET 10 Windows Desktop Runtime (ARM64): ${RUNTIME_URL}`)
+  if (!runtime.installed) throw new Error(`Install ${RUNTIME_NAME} on Windows ARM64: ${RUNTIME_URL}`)
   const editor = ctx?.get?.('configEditor') ?? ctx?.configEditor
   if (!editor?.entries) throw new Error('DSH configEditor is unavailable; helper was not downloaded')
   const preferredPath = findWindowsProviderEntry(editor.entries())?.options?.config?.helperPath

@@ -30,9 +30,9 @@ const makeManifest = (fileBytes, expectedDigest) => {
     schemaVersion: 1,
     platform: 'windows',
     architecture: 'arm64',
-    runtime: 'Microsoft.WindowsDesktop.App 10.*',
-    version: '0.2.3-alpha.3',
-    source: 'deepseek-ai/deepseek-harness@841f76d3c51966375ebed9b25512ebce4ac02079',
+    runtime: 'Microsoft .NET Framework 4.8.1',
+    version: '0.3.0-alpha.1',
+    source: 'deepseek-ai/deepseek-harness@741a7ae1a55f760398cf93ae3fd9dbd97cb07e90',
     executable: 'dsh-cua-windows.exe',
     sha256: digest,
     files: { 'dsh-cua-windows.exe': digest },
@@ -40,10 +40,16 @@ const makeManifest = (fileBytes, expectedDigest) => {
 }
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
-test('detectRuntime accepts Windows Desktop Runtime 10', async () => {
+test('detectRuntime accepts native .NET Framework 4.8.1 in the 64-bit registry', async () => {
   const { detectRuntime } = await load()
-  const result = await detectRuntime(async () => 'Microsoft.WindowsDesktop.App 10.0.15 [C:\\Program Files\\dotnet]')
-  assert.deepEqual(result, { installed: true, version: '10.0.15' })
+  for (const release of ['0x82348', '0x82405']) {
+    const result = await detectRuntime(async (command, args) => {
+      assert.equal(command, 'reg.exe')
+      assert.deepEqual(args, ['query', 'HKLM\\SOFTWARE\\Microsoft\\NET Framework Setup\\NDP\\v4\\Full', '/v', 'Release', '/reg:64'])
+      return `\r\n    Release    REG_DWORD    ${release}\r\n`
+    })
+    assert.deepEqual(result, { installed: true, version: '4.8.1' })
+  }
 })
 
 test('repository root is directly installable as a DSH bundle', async () => {
@@ -53,22 +59,22 @@ test('repository root is directly installable as a DSH bundle', async () => {
   assert.equal(root.dsh.bundle.patch, './plugin/cordis.patch.yml')
   const plugin = JSON.parse(await readFile(join(__dirname, '../package.json'), 'utf8'))
   assert.equal(plugin.version, root.version)
-  assert.ok(root.files.includes('plugin'))
+  assert.equal(root.engines.dsh, '0.3.0-alpha.1')
+  assert.equal(plugin.engines.dsh, root.engines.dsh)
+  assert.deepEqual(root.files.filter(file => file.startsWith('plugin')), plugin.files.map(file => `plugin/${file}`))
 })
 
-test('detectRuntime rejects plain runtime and older desktop runtime', async () => {
+test('detectRuntime rejects .NET Framework 4.8 and does not mistake .NET 10 for Framework', async () => {
   const { detectRuntime } = await load()
-  const result = await detectRuntime(async () => [
-    'Microsoft.NETCore.App 10.0.15 [C:\\Program Files\\dotnet]',
-    'Microsoft.WindowsDesktop.App 9.0.12 [C:\\Program Files\\dotnet]',
-  ].join('\n'))
-  assert.deepEqual(result, { installed: false })
+  for (const output of ['    Release    REG_DWORD    0x80ea8\r\n', 'Microsoft.WindowsDesktop.App 10.0.15 [C:\\Program Files\\dotnet]']) {
+    assert.deepEqual(await detectRuntime(async () => output), { installed: false })
+  }
 })
 
-test('detectRuntime distinguishes dotnet missing from runtime not installed', async () => {
+test('detectRuntime reports registry query errors without configuring the helper', async () => {
   const { detectRuntime, RUNTIME_URL } = await load()
   await assert.rejects(() => detectRuntime(async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }) }), new RegExp(RUNTIME_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
-  await assert.rejects(() => detectRuntime(async () => { throw new Error('permission denied') }), /Could not query \.NET runtimes: permission denied/)
+  await assert.rejects(() => detectRuntime(async () => { throw new Error('permission denied') }), /Could not query \.NET Framework: permission denied/)
 })
 
 test('isSupportedHost gates Windows ARM64', async () => {
@@ -167,6 +173,17 @@ test('verifyManifest rejects wrong architecture and unlisted payload files', asy
   await assert.rejects(() => verifyManifest(root, { ...manifest, architecture: 'x64' }), /architecture/)
   await writeFile(join(root, 'unlisted.dll'), 'unexpected')
   await assert.rejects(() => verifyManifest(root, manifest), /payload file list mismatch/)
+})
+
+test('verifyManifest rejects a payload made for the old Windows handshake', async () => {
+  const { verifyManifest } = await load()
+  const root = await makeTempDir(join(tmpdir(), 'cua-helper-stale-protocol-'))
+  const bytes = Buffer.from('old payload')
+  await writeFile(join(root, 'dsh-cua-windows.exe'), bytes)
+  await assert.rejects(() => verifyManifest(root, {
+    ...makeManifest(bytes), runtime: 'Microsoft.WindowsDesktop.App 10.*', version: '0.2.3-alpha.3',
+    source: 'deepseek-ai/deepseek-harness@841f76d3c51966375ebed9b25512ebce4ac02079',
+  }), /runtime\/version\/source/)
 })
 
 test('installHelper preserves the existing helper when the new archive is invalid', async () => {
@@ -369,7 +386,7 @@ test('AbortSignal reaches runtime and helper child operations', async () => {
   let runtimeSignal
   await detectRuntime(async (_command, _args, options) => {
     runtimeSignal = options.signal
-    return 'Microsoft.WindowsDesktop.App 10.0.15 [C:\\Program Files\\dotnet]'
+    return '    Release    REG_DWORD    0x82405\r\n'
   }, controller.signal)
   const ownershipSignals = []
   await ensureCurrentUserOwnership('C:\\stage\\payload', {
@@ -426,10 +443,10 @@ test('verifyArchiveDigest rejects an unpinned release archive', async () => {
 
 test('release digest matches the published framework helper archive', async () => {
   const { RELEASE_SHA256 } = await load()
-  assert.equal(RELEASE_SHA256, '43fbbf2c8c2e77c9871640d30307d1221449f1f41a6ff7f2503a0ff8697e217f')
+  assert.equal(RELEASE_SHA256, 'a4da17bfab2f252b2d3f185c215b38f121b5a4cef1bb801f795611cd11620d98')
 })
 
 test('release URL pins an immutable build tag', async () => {
   const { RELEASE_ZIP_URL } = await load()
-  assert.match(RELEASE_ZIP_URL, /releases\/download\/cua-helper-build-46812970377-1\//)
+  assert.match(RELEASE_ZIP_URL, /releases\/download\/cua-helper-v0\.3\.0-alpha\.1\//)
 })

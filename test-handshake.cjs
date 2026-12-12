@@ -1,61 +1,58 @@
-const { createHash } = require('node:crypto')
-const { createReadStream, cpSync, mkdirSync, rmSync } = require('node:fs')
+// Read-only protocol smoke test for the Windows helper shipped with DSH 0.3.0-alpha.1.
+const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
-const net = require('node:net')
-const path = require('node:path')
+const { createHash, randomUUID } = require('node:crypto')
+const { readFileSync } = require('node:fs')
+const { createConnection } = require('node:net')
+const { resolve, dirname } = require('node:path')
+const { createInterface } = require('node:readline')
 
-const source = process.argv[2]
-if (!source) throw new Error('usage: node test-handshake.cjs <helper.exe>')
-const root = path.join(process.cwd(), '.cua-handshake-test')
-rmSync(root, { recursive: true, force: true })
-mkdirSync(root, { recursive: true })
-cpSync(path.dirname(source), root, { recursive: true })
-const exe = path.join(root, path.basename(source))
+async function nextFrame(lines, label) {
+  const { value, done } = await lines.next()
+  assert.ok(!done, `Helper closed the connection before ${label}`)
+  return JSON.parse(value)
+}
 
-const digest = () => new Promise((resolve, reject) => {
-  const hash = createHash('sha256')
-  createReadStream(exe).on('data', chunk => hash.update(chunk))
-    .on('end', () => resolve(hash.digest('hex'))).on('error', reject)
-})
-const waitForReady = child => new Promise((resolve, reject) => {
-  let text = ''
-  child.stdout.on('data', chunk => {
-    text += chunk.toString()
-    const newline = text.indexOf('\n')
-    if (newline >= 0) resolve(JSON.parse(text.slice(0, newline)))
-  })
-  child.once('error', reject)
-  child.once('exit', (code, signal) => reject(new Error(`serve exited (${code}, ${signal})`)))
-})
-
-;(async () => {
-  const runtime = await digest()
-  const args = ['--runtime-key', runtime, '--connect-timeout-ms', '10000', '--grace-ms', '2000']
-  const instance = '0123456789abcdef0123456789abcdef'
-  const serve = spawn(exe, ['--serve', '--instance-id', instance, ...args], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] })
-  serve.stderr.on('data', chunk => process.stderr.write(`[serve] ${chunk}`))
-  const ready = await waitForReady(serve)
-  console.log('ready', JSON.stringify(ready))
-  const socket = net.createConnection(ready.endpoint)
-  await new Promise((resolve, reject) => {
-    socket.once('connect', resolve).once('error', reject)
-  })
-  const hello = {
-    type: 'hello', protocol: 1, runtimeKey: runtime,
-    config: {
-      maxRequestBytes: 1048576, maxResponseBytes: 33554432, axTimeoutMs: 60000,
-      textEventIntervalMs: 0, screenshotTimeoutMs: 60000, timeoutMs: 60000,
-      graceMs: 60000, pollIntervalMs: 25, launchWaitMs: 60000, maxClickHoldMs: 5000,
-    },
+async function main() {
+  const exe = resolve(process.argv[2])
+  const runtimeKey = createHash('sha256').update(readFileSync(exe)).digest('hex')
+  const launcherId = randomUUID().replaceAll('-', '')
+  const child = spawn(exe, ['--serve', '--instance-id', launcherId, '--runtime-key', runtimeKey,
+    '--connect-timeout-ms', '15000', '--grace-ms', '2000'], { cwd: dirname(exe), stdio: ['pipe', 'pipe', 'inherit'] })
+  let socket
+  const timeout = setTimeout(() => { socket?.destroy(); child.kill() }, 20000)
+  try {
+    const output = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+    const ready = await Promise.race([nextFrame(output, 'launcher readiness'), new Promise((_, reject) => child.once('error', reject))])
+    assert.equal(ready.launcherId, launcherId)
+    assert.equal(ready.runtimeKey, runtimeKey)
+    socket = createConnection(ready.endpoint)
+    const lines = createInterface({ input: socket })[Symbol.asyncIterator]()
+    const send = frame => socket.write(JSON.stringify(frame) + '\n')
+    send({ type: 'hello', protocol: 1, runtimeKey, config: {
+      maxRequestBytes: 1048576, maxResponseBytes: 33554432, axTimeoutMs: 60000, textEventIntervalMs: 0,
+      screenshotTimeoutMs: 60000, timeoutMs: 60000, graceMs: 60000, pollIntervalMs: 25, maxClickHoldMs: 5000,
+      recentActivityWindowMs: 30000, activityReadKey: randomUUID(), inputGap: { show: 'off',
+        activate: { quietForMs: 1000, maxWaitMs: 4000, events: 'keyboard' },
+        useSystemInput: { quietForMs: 500, maxWaitMs: 1000, events: 'all' } },
+    } })
+    const hello = await nextFrame(lines, '0.3 handshake acknowledgement')
+    assert.equal(hello.type, 'ready')
+    assert.equal(hello.runtimeKey, runtimeKey)
+    assert.equal(hello.instanceId, ready.instanceId)
+    const id = randomUUID()
+    send({ id, method: 'getCapabilities', params: {} })
+    const reply = await nextFrame(lines, 'getCapabilities')
+    assert.equal(reply.id, id)
+    assert.equal(typeof reply.result?.permissions?.accessibility, 'boolean')
+    send({ type: 'close' })
+    assert.equal((await nextFrame(lines, 'close acknowledgement')).type, 'closed')
+    console.log('0.3 handshake and getCapabilities passed', reply.result)
+  } finally {
+    clearTimeout(timeout)
+    socket?.destroy()
+    child.stdin.end()
   }
-  socket.write(`${JSON.stringify(hello)}\n`)
-  const reply = await new Promise((resolve, reject) => {
-    let text = ''
-    socket.on('data', chunk => { text += chunk.toString(); if (text.includes('\n')) resolve(text.trim()) })
-      .once('error', reject)
-  })
-  console.log('reply', reply)
-  socket.end()
-  serve.stdin.end()
-  serve.kill()
-})().catch(error => { console.error(error.stack); process.exitCode = 1 })
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1 })

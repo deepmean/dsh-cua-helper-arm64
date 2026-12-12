@@ -11,15 +11,21 @@ Computer Use helper on GitHub-hosted Windows runners. It does not install the
 Open **Actions → Build Windows ARM64 CUA helper → Run workflow**. The workflow
 checks out the upstream DSH source at a pinned commit, runs the helper protocol
 tests, publishes `win-arm64` with `--self-contained false`, and creates an
-immutable Release tag unique to that workflow run and attempt.
+Actions artifact for native ARM64 verification. Promote only an artifact that
+passes the ARM64 handshake and read-only capability check to a versioned Release.
+On the ARM64 machine, run `node test-handshake.cjs <extracted-helper.exe>` before promotion.
+The build pins `System.Text.Json` 11.0.1 to address
+[GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
+[GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89).
 
 ## Install the artifact
 
 The immutable lightweight release is available without GitHub credentials:
 
-<https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-build-46812970377-1/cua-helper-win-arm64-framework.zip>
+<https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-v0.3.0-alpha.1/cua-helper-win-arm64-framework.zip>
 
-The helper requires the Microsoft Windows Desktop Runtime 10.x ARM64. The plugin
+The helper targets DSH 0.3.0-alpha.1 and uses .NET Framework 4.8.1 on Windows ARM64.
+The .NET 10 Desktop Runtime is not required. The plugin
 automatically detects that prerequisite, downloads the pinned immutable Release
 under a bounded timeout, verifies the archive and exact manifest file inventory,
 and configures the provider.
@@ -34,13 +40,12 @@ That folder is the legacy location. The setup bundle reuses it when it matches
 the pinned release. New installations use the digest-named directory described
 below. The bundle writes the chosen path through the DSH configuration editor.
 
-The helper is framework-dependent. Install the official Microsoft ARM64 Desktop
-Runtime before setup. If it is missing, the Host log records the official download
+If the required .NET Framework is missing, the Host log records the official download
 URL and setup leaves the existing provider configuration unchanged.
 
 ## One-click DSH bundle
 
-Prerequisite: install [Microsoft Windows Desktop Runtime 10.x ARM64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer).
+Prerequisite: [Microsoft .NET Framework 4.8.1](https://dotnet.microsoft.com/download/dotnet-framework/net481) on Windows ARM64.
 
 Add `github:deepmean/dsh-cua-helper-arm64` through DSH **Plugins → Add plugin**
 and leave it enabled. Everything else is automatic: the plugin loads the Windows
@@ -58,9 +63,6 @@ A helper update is installed in a sibling directory named with the release diges
 The provider then switches to the verified instance. The old directory stays
 available to any helper process still using it.
 
-## ARM64 elevation fix
+## Windows named-pipe security
 
-The workflow removes `PipeOptions.CurrentUserOnly` only from the helper's two
-client-side named-pipe connections. The server keeps its current-user ACL. This
-avoids the .NET Windows check comparing an elevated token's `Owner` group with
-the actual user SID, while retaining the server-side user boundary.
+The build uses the pinned upstream pipe ACL and user/process identity checks unchanged.

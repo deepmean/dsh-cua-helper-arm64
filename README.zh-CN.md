@@ -1,10 +1,10 @@
 # Windows ARM64 自动电脑操作
 
-本项目为 DeepSeek Harness 提供轻量级 Windows ARM64 Computer Use helper。helper 采用 framework-dependent 发布，不包含 .NET Runtime；本机不需要安装 .NET SDK。
+本项目为 DeepSeek Harness 提供原生 Windows ARM64 Computer Use helper，只提供一个轻量版，不附带运行时或 SDK。
 
 ## 唯一前置依赖
 
-请先安装 [Microsoft Windows Desktop Runtime 10.x ARM64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0/thank-you/runtime-desktop-10.0.15-windows-arm64-installer)。需要的是 **Windows Desktop Runtime**，普通 .NET Runtime 不能替代。本插件不会静默安装 Runtime。
+本版与 DSH **0.3.0-alpha.1** 配套，需要 Windows ARM64 上的 [Microsoft .NET Framework 4.8.1](https://dotnet.microsoft.com/download/dotnet-framework/net481)。已安装 4.8.1 则无需另装；.NET 10 Desktop Runtime 不是本版的依赖。本插件不会自动安装运行时。
 
 ## 添加插件
 
@@ -20,7 +20,7 @@ github:deepmean/dsh-cua-helper-arm64
 
 插件会在安装或启用完成后自动开始配置；Host 启动后也会在首个 Agent 创建或恢复时补跑。它会：
 
-1. 检查 Windows ARM64 和 Windows Desktop Runtime 10.x。
+1. 检查 Windows ARM64 和 .NET Framework 4.8.1。
 2. 优先验证并复用已安装的 helper；若缺少或版本不匹配，则从不可变的公开 GitHub Release 下载。
 3. 校验归档 SHA-256、helper manifest、完整文件清单及逐文件 SHA-256。
 4. 将新 helper 发布到 `$DSH_HOME/cua-helper/win-arm64-framework-<release摘要>-<实例ID>/` 并设置该子树所有者。使用带摘要的独立目录发布，不重命名正在运行的 helper 目录，因此更新时可保留当前进程。旧实例会保留，供仍在运行的 provider 使用。
@@ -30,9 +30,9 @@ github:deepmean/dsh-cua-helper-arm64
 
 ## Helper 发布
 
-GitHub Actions 在 Windows runner 上构建 helper 并运行协议测试。每次构建使用独立、不可变的 Release tag，产物为 `win-arm64` 且使用 `--self-contained false`。用户机器仅下载 helper，不下载 SDK，也不附带 Runtime。
+GitHub Actions 从配套的 DSH 提交构建 `win-arm64` 轻量候选包并运行协议测试。候选包须在 ARM64 真机通过握手和只读能力查询后才发布；安装器固定使用 [正式 Release](https://github.com/deepmean/dsh-cua-helper-arm64/releases/tag/cua-helper-v0.3.0-alpha.1) 的归档与清单摘要。不修改上游命名管道的访问控制或进程身份校验。
 
-helper 要求 `Microsoft.WindowsDesktop.App 10.*`。如果 Runtime 未安装，Host 日志会记录 Microsoft 官方安装页面；安装 Runtime 后，下一次 Agent 启动会自动继续配置。
+发布前，在 ARM64 机器运行 `node test-handshake.cjs <解压后的-helper.exe>`。构建将 `System.Text.Json` 锁定至 `11.0.1`，修复 [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) 和 [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89)。
 
 ## 安全与数据
 
