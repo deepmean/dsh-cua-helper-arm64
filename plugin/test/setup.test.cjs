@@ -31,8 +31,8 @@ const makeManifest = (fileBytes, expectedDigest) => {
     platform: 'windows',
     architecture: 'arm64',
     runtime: 'Microsoft .NET Framework 4.8.1',
-    version: '0.3.0-alpha.1',
-    source: 'deepseek-ai/deepseek-harness@741a7ae1a55f760398cf93ae3fd9dbd97cb07e90',
+    version: '0.3.0-rc.1',
+    source: 'deepseek-ai/deepseek-harness@bb6cdc38265d7e445b9ae6e18ff025cc918a9b87',
     executable: 'dsh-cua-windows.exe',
     sha256: digest,
     files: { 'dsh-cua-windows.exe': digest },
@@ -59,7 +59,7 @@ test('repository root is directly installable as a DSH bundle', async () => {
   assert.equal(root.dsh.bundle.patch, './plugin/cordis.patch.yml')
   const plugin = JSON.parse(await readFile(join(__dirname, '../package.json'), 'utf8'))
   assert.equal(plugin.version, root.version)
-  assert.equal(root.engines.dsh, '0.3.0-alpha.1')
+  assert.equal(root.engines.dsh, '>=0.3.0-alpha.1 <1.0.0-0')
   assert.equal(plugin.engines.dsh, root.engines.dsh)
   assert.deepEqual(root.files.filter(file => file.startsWith('plugin')), plugin.files.map(file => `plugin/${file}`))
 })
@@ -186,6 +186,44 @@ test('verifyManifest rejects a payload made for the old Windows handshake', asyn
   }), /runtime\/version\/source/)
 })
 
+test('RC setup skips a complete alpha helper that rejects --host-pid, even if it is preferred', async () => {
+  const { HELPER_RELATIVE_PATH, reuseInstalledHelper } = await load()
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-rc-upgrade-'))
+  const root = join(home, HELPER_RELATIVE_PATH)
+  await mkdir(root, { recursive: true })
+  const bytes = Buffer.from('alpha executable')
+  const preferredPath = join(root, 'dsh-cua-windows.exe')
+  const manifest = JSON.stringify({ ...makeManifest(bytes), version: '0.3.0-alpha.1',
+    source: 'deepseek-ai/deepseek-harness@741a7ae1a55f760398cf93ae3fd9dbd97cb07e90' })
+  await writeFile(preferredPath, bytes)
+  await writeFile(join(root, 'cua-helper.json'), manifest)
+  const result = await reuseInstalledHelper({ home, preferredPath, manifestSha256: sha256(manifest), ensureOwnership: async () => {} })
+  assert.equal(result, undefined)
+  assert.deepEqual(await readFile(preferredPath), bytes)
+})
+
+test('setup does not overwrite the existing provider when the replacement cannot be verified', async () => {
+  const { HELPER_RELATIVE_PATH, setup } = await load()
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-rollback-config-'))
+  const current = join(home, HELPER_RELATIVE_PATH)
+  const rows = [{ options: { id: 'cua-windows', config: { helperPath: 'C:\\old\\helper.exe', timeoutMs: 321 } } }]
+  const editor = {
+    entries: () => rows,
+    insert: async () => {},
+    editRow: async (entry, change) => { entry.options.config = change(entry.options.config) },
+  }
+  let downloads = 0
+  await mkdir(current, { recursive: true })
+  await assert.rejects(() => setup({
+    ctx: { configEditor: editor }, home, platform: 'win32', arch: 'arm64', installation: { version: '0.3.0-rc.1' },
+    detectRuntimeFn: async () => ({ installed: true, version: '4.8.1' }),
+    fetchImpl: async () => { downloads++; throw new Error('replacement unavailable') },
+    ensureOwnershipFn: async () => {},
+  }), /replacement unavailable/)
+  assert.equal(downloads, 1)
+  assert.deepEqual(rows[0].options.config, { helperPath: 'C:\\old\\helper.exe', timeoutMs: 321 })
+})
+
 test('installHelper preserves the existing helper when the new archive is invalid', async () => {
   const { HELPER_RELATIVE_PATH, installHelper } = await load()
   const home = await makeTempDir(join(tmpdir(), 'cua-helper-install-'))
@@ -207,15 +245,15 @@ test('installHelper creates a missing helper parent directory', async () => {
   const { HELPER_RELATIVE_PATH, installHelper } = await load()
   const home = await makeTempDir(join(tmpdir(), 'cua-helper-cold-install-'))
   const payload = Buffer.from('new-helper')
-  const digest = require('node:crypto').createHash('sha256').update(payload).digest('hex')
+  const manifest = JSON.stringify(makeManifest(payload))
   let ownerTarget
   const executable = await installHelper({
-    zipBytes: Buffer.from('archive'), home,
+    zipBytes: Buffer.from('archive'), home, manifestSha256: sha256(manifest),
     ensureOwnership: async target => { ownerTarget = target },
     extractArchive: async (_zip, destination) => {
       await mkdir(destination, { recursive: true })
       await writeFile(join(destination, 'dsh-cua-windows.exe'), payload)
-      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify(makeManifest(payload)))
+      await writeFile(join(destination, 'cua-helper.json'), manifest)
     },
   })
   assert.equal(ownerTarget.endsWith('\\payload'), true)
@@ -238,7 +276,7 @@ test('installHelper reuses a verified installed helper with its runtime log', as
   let ownerTarget
   let renameCalls = 0
   const result = await installHelper({
-    zipBytes: Buffer.from('archive'), home,
+    zipBytes: Buffer.from('archive'), home, manifestSha256: sha256(JSON.stringify(manifest)),
     ensureOwnership: async target => { ownerTarget = target },
     renameImpl: async () => { renameCalls++; throw new Error('verified install should not be replaced') },
     extractArchive: async (_zip, destination) => {
@@ -263,7 +301,7 @@ test('installHelper publishes beside a locked helper and reuses the new director
   const manifest = JSON.stringify(makeManifest(bytes))
   const ensureOwnership = async () => {}
   const executable = await installHelper({
-    zipBytes: Buffer.from('archive'), home, ensureOwnership,
+    zipBytes: Buffer.from('archive'), home, ensureOwnership, manifestSha256: sha256(manifest),
     renameImpl: async (from, to) => {
       if (from === current || to === current) throw Object.assign(new Error('directory locked by Windows'), { code: 'EPERM' })
       return rename(from, to)
@@ -294,6 +332,7 @@ test('installHelper preserves the old helper when publishing the new directory f
   }
   await assert.rejects(() => installHelper({
     zipBytes: Buffer.from('archive'), home, renameImpl, ensureOwnership: async () => {},
+    manifestSha256: sha256(JSON.stringify(makeManifest(newBytes))),
     extractArchive: async (_zip, destination) => {
       await mkdir(destination, { recursive: true })
       await writeFile(join(destination, 'dsh-cua-windows.exe'), newBytes)
@@ -328,16 +367,16 @@ test('reuseInstalledHelper does not hide owner repair failure as a missing helpe
   let downloads = 0
   const editor = { entries: () => [], insert: async () => {} }
   await assert.rejects(() => setup({
-    ctx: { configEditor: editor }, platform: 'win32', arch: 'arm64', home,
+    ctx: { configEditor: editor }, platform: 'win32', arch: 'arm64', home, installation: { version: '0.3.0-rc.1' },
     manifestSha256: sha256(manifest),
-    detectRuntimeFn: async () => ({ installed: true, version: '10.0.15' }),
+    detectRuntimeFn: async () => ({ installed: true, version: '4.8.1' }),
     ensureOwnershipFn: async () => { throw new Error('owner repair denied') },
     fetchImpl: async () => { downloads++; throw new Error('download should not run') },
   }), /owner repair denied/)
   assert.equal(downloads, 0)
 })
 
-test('setup stops before download or config when Desktop Runtime is missing', async () => {
+test('setup stops before download or config when .NET Framework is missing', async () => {
   const { setup, RUNTIME_URL } = await load()
   let downloads = 0
   await assert.rejects(() => setup({
@@ -367,9 +406,11 @@ test('setup reuses a valid local helper offline when helperPath is a Loader expr
   let downloads = 0
   let ownerTarget
   const result = await setup({
-    ctx: { configEditor: editor }, platform: 'win32', arch: 'arm64', home,
+    ctx: { configEditor: editor, get: key => key === 'cuaAccess' ? {
+      systemStatus: async () => ({ platform: 'windows', helper: { path: windows.options.config.helperPath } }),
+    } : undefined }, platform: 'win32', arch: 'arm64', home, installation: { version: '0.3.0-rc.1' },
     manifestSha256: sha256(manifest),
-    detectRuntimeFn: async () => ({ installed: true, version: '10.0.15' }),
+    detectRuntimeFn: async () => ({ installed: true, version: '4.8.1' }),
     fetchImpl: async () => { downloads++; throw new Error('offline') },
     ensureOwnershipFn: async target => { ownerTarget = target },
   })
@@ -401,6 +442,7 @@ test('AbortSignal reaches runtime and helper child operations', async () => {
   let ownerSignal
   await installHelper({
     zipBytes: Buffer.from('archive'), home, signal: controller.signal,
+    manifestSha256: sha256(JSON.stringify(makeManifest(bytes))),
     extractArchive: async (_zip, destination, signal) => {
       extractSignal = signal
       await mkdir(destination, { recursive: true })
@@ -441,12 +483,30 @@ test('verifyArchiveDigest rejects an unpinned release archive', async () => {
   assert.throws(() => verifyArchiveDigest(Buffer.from('payload'), '00'.repeat(32)), /release archive SHA-256 mismatch/)
 })
 
-test('release digest matches the published framework helper archive', async () => {
-  const { RELEASE_SHA256 } = await load()
-  assert.equal(RELEASE_SHA256, 'a4da17bfab2f252b2d3f185c215b38f121b5a4cef1bb801f795611cd11620d98')
+test('an internally consistent replacement with a different manifest digest is rejected before publishing', async () => {
+  const { installHelper } = await load()
+  const home = await makeTempDir(join(tmpdir(), 'cua-helper-unpinned-'))
+  const bytes = Buffer.from('unapproved executable')
+  await assert.rejects(installHelper({
+    home, zipBytes: Buffer.from('fixture'),
+    extractArchive: async (_zip, destination) => {
+      await mkdir(destination, { recursive: true })
+      await writeFile(join(destination, 'dsh-cua-windows.exe'), bytes)
+      await writeFile(join(destination, 'cua-helper.json'), JSON.stringify(makeManifest(bytes)))
+    },
+    ensureOwnership: async () => { throw new Error('unexpected ownership change') },
+  }), /manifest SHA-256 mismatch/)
+})
+
+test('RC installer rejects the previous known alpha archive and manifest pins', async () => {
+  const { RELEASE_SHA256, RELEASE_MANIFEST_SHA256 } = await load()
+  assert.match(RELEASE_SHA256, /^[a-f0-9]{64}$/)
+  assert.match(RELEASE_MANIFEST_SHA256, /^[a-f0-9]{64}$/)
+  assert.notEqual(RELEASE_SHA256, 'a4da17bfab2f252b2d3f185c215b38f121b5a4cef1bb801f795611cd11620d98')
+  assert.notEqual(RELEASE_MANIFEST_SHA256, 'fda642aab7426af23add4c8db990a0402c7f38be87d36b71b8372182560fc6a9')
 })
 
 test('release URL pins an immutable build tag', async () => {
   const { RELEASE_ZIP_URL } = await load()
-  assert.match(RELEASE_ZIP_URL, /releases\/download\/cua-helper-v0\.3\.0-alpha\.1\//)
+  assert.match(RELEASE_ZIP_URL, /releases\/download\/cua-helper-v0\.3\.0-rc\.1\//)
 })

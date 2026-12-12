@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Windows ARM64 Computer Use setup",
-    "description": "For DSH 0.3.0-alpha.1 and .NET Framework 4.8.1 on Windows ARM64. Automatically downloads, verifies, and configures the lightweight Computer Use helper."
+    "description": "Selects a helper matching the installed DSH version and checks the Windows provider connection. Requires .NET Framework 4.8.1 on Windows ARM64."
   }
 }

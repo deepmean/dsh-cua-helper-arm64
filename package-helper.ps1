@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$expected = '741a7ae1a55f760398cf93ae3fd9dbd97cb07e90'
+$expected = 'bb6cdc38265d7e445b9ae6e18ff025cc918a9b87'
 $source = git -C $Upstream rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $source -ne $expected) { throw 'Unexpected DSH checkout' }
 $observed = [IO.Path]::GetTempFileName()
@@ -30,7 +30,7 @@ $files = [ordered]@{}
 foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName) {
     $relative = $file.FullName.Substring($root.Length + 1).Replace('\', '/')
     if ($relative -eq 'cua-helper.json') { continue }
-    if ($file.Name -in @('coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'System.Private.CoreLib.dll', 'clrjit.dll', 'dsh-cua-windows.log')) {
+    if ($file.Extension -eq '.pdb' -or $file.Name -in @('coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'System.Private.CoreLib.dll', 'clrjit.dll', 'dsh-cua-windows.log')) {
         throw "Unexpected file in helper payload: $relative"
     }
     $files[$relative] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -40,7 +40,7 @@ $manifest = [ordered]@{
     platform = 'windows'
     architecture = 'arm64'
     runtime = 'Microsoft .NET Framework 4.8.1'
-    version = '0.3.0-alpha.1'
+    version = '0.3.0-rc.1'
     source = "deepseek-ai/deepseek-harness@$source"
     executable = $exe
     sha256 = $files[$exe]

@@ -18,27 +18,15 @@ The build pins `System.Text.Json` 11.0.1 to address
 [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg) and
 [GHSA-mr7c-36pq-2g89](https://github.com/advisories/GHSA-mr7c-36pq-2g89).
 
-## Install the artifact
+## Version selection and upgrades
 
-The immutable lightweight release is available without GitHub credentials:
+The current [ARM64 build for DSH 0.3.0-rc.1](https://github.com/deepmean/dsh-cua-helper-arm64/releases/tag/cua-helper-v0.3.0-rc.1) supports the Windows provider's `--host-pid` launch argument. The earlier alpha helper exits before the handshake when it receives that argument. Updating the plugin's version requirement alone cannot update the executable.
 
-<https://github.com/deepmean/dsh-cua-helper-arm64/releases/download/cua-helper-v0.3.0-alpha.1/cua-helper-win-arm64-framework.zip>
+Setup resolves the Host and Windows provider from the running installation and requires matching versions. For `0.3.0-rc.1` and `0.3.0-alpha.1`, it checks the cache for the exact ARM64 release before downloading its pinned archive. It checks the archive, manifest and each payload file against SHA-256 digests. Downgrades can reuse the matching cached release offline.
 
-The helper targets DSH 0.3.0-alpha.1 and uses .NET Framework 4.8.1 on Windows ARM64.
-The .NET 10 Desktop Runtime is not required. The plugin
-automatically detects that prerequisite, downloads the pinned immutable Release
-under a bounded timeout, verifies the archive and exact manifest file inventory,
-and configures the provider.
+For other releases or a network failure, the plugin looks for an exact-version helper supplied with the installed Windows provider. It checks the architecture and file inventory, preferring ARM64 over x64 under emulation. Download integrity failures stop setup. If no verified program matches, update the plugin or repair the DSH installation. The plugin's load range does not guarantee compatibility with future native protocols.
 
-Manual extraction, when needed, uses a separate stable local folder:
-
-```text
-%USERPROFILE%\.dsh\cua-helper\win-arm64-framework\
-```
-
-That folder is the legacy location. The setup bundle reuses it when it matches
-the pinned release. New installations use the digest-named directory described
-below. The bundle writes the chosen path through the DSH configuration editor.
+After selecting the helper the plugin checks `cuaAccess.systemStatus()` and the running executable path. A failed check triggers rollback of the plugin's edits. `$DSH_HOME/cua-helper/automatic-setup.json` records the last verified DSH version, architecture, helper path and source (`release` or `bundled`).
 
 If the required .NET Framework is missing, the Host log records the official download
 URL and setup leaves the existing provider configuration unchanged.
@@ -54,8 +42,8 @@ inside its helper folder, and sets `cua-windows.helperPath` through DSH's editor
 No slash command, manual helper download, GitHub credential, or configuration edit
 is required. The .NET Runtime is not included or silently installed.
 
-Setup starts after installation or activation completes. After a Host startup,
-the first Agent creation or resume automatically completes any pending setup.
+Setup starts after installation or activation completes and at Host readiness.
+The first Agent creation or resume waits for pending setup.
 Successful setup is shared across sessions; failed setup is reported in the Host
 log and retried on a later session start (with a 30-second cooldown).
 

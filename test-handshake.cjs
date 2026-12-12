@@ -1,4 +1,4 @@
-// Read-only protocol smoke test for the Windows helper shipped with DSH 0.3.0-alpha.1.
+// Mirror DSH 0.3.0-rc.1 on native Windows, including the Host lifetime argument.
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { createHash, randomUUID } = require('node:crypto')
@@ -18,12 +18,15 @@ async function main() {
   const runtimeKey = createHash('sha256').update(readFileSync(exe)).digest('hex')
   const launcherId = randomUUID().replaceAll('-', '')
   const child = spawn(exe, ['--serve', '--instance-id', launcherId, '--runtime-key', runtimeKey,
-    '--connect-timeout-ms', '15000', '--grace-ms', '2000'], { cwd: dirname(exe), stdio: ['pipe', 'pipe', 'inherit'] })
+    '--connect-timeout-ms', '15000', '--grace-ms', '2000', '--host-pid', String(process.pid)],
+  { cwd: dirname(exe), stdio: ['pipe', 'pipe', 'inherit'] })
   let socket
   const timeout = setTimeout(() => { socket?.destroy(); child.kill() }, 20000)
   try {
     const output = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
     const ready = await Promise.race([nextFrame(output, 'launcher readiness'), new Promise((_, reject) => child.once('error', reject))])
+    assert.equal(ready.type, 'ready')
+    assert.equal(ready.protocol, 1)
     assert.equal(ready.launcherId, launcherId)
     assert.equal(ready.runtimeKey, runtimeKey)
     socket = createConnection(ready.endpoint)
@@ -38,6 +41,7 @@ async function main() {
     } })
     const hello = await nextFrame(lines, '0.3 handshake acknowledgement')
     assert.equal(hello.type, 'ready')
+    assert.equal(hello.protocol, 1)
     assert.equal(hello.runtimeKey, runtimeKey)
     assert.equal(hello.instanceId, ready.instanceId)
     const id = randomUUID()
@@ -47,7 +51,7 @@ async function main() {
     assert.equal(typeof reply.result?.permissions?.accessibility, 'boolean')
     send({ type: 'close' })
     assert.equal((await nextFrame(lines, 'close acknowledgement')).type, 'closed')
-    console.log('0.3 handshake and getCapabilities passed', reply.result)
+    console.log('RC Windows launch, handshake and getCapabilities passed', reply.result)
   } finally {
     clearTimeout(timeout)
     socket?.destroy()

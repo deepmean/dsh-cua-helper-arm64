@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Windows ARM64 自动电脑操作配置",
-    "description": "适用于 DSH 0.3.0-alpha.1 与 Windows ARM64 上的 .NET Framework 4.8.1；自动下载、校验并配置轻量电脑操作辅助程序。"
+    "description": "按 DSH 版本选择配套的轻量电脑操作辅助程序并验证连接。适用于已安装 .NET Framework 4.8.1 的 Windows ARM64。"
   }
 }

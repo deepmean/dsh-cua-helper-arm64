@@ -1,6 +1,6 @@
 {
   "name": "@deepmean/dsh-cua-helper-setup",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Automatic lightweight Windows ARM64 Computer Use helper setup for DSH",
   "private": true,
   "type": "module",
@@ -22,7 +22,7 @@
     "plugin/icon.svg",
     "plugin/package.json"
   ],
-  "engines": { "dsh": "0.3.0-alpha.1" },
+  "engines": { "dsh": ">=0.3.0-alpha.1 <1.0.0-0" },
   "icon": "./plugin/icon.svg",
   "dsh": { "bundle": { "patch": "./plugin/cordis.patch.yml" } }
 }
